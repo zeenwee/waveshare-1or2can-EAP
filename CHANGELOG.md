@@ -1,4 +1,17 @@
-# waveshare-2+1can-EAP · v3.30.3-ws2ch.12
+# waveshare-1or2can-EAP · v3.30.3-ws2ch.12
+- 仓库定位改为「单 CAN / 双 CAN 双兼容」：同一份源码同时支持单通道、双通道，
+  以及两块板组成的三路 CAN 扩展方案；仓库名 waveshare-1or2can-EAP
+- 固件包入库：firmware/dual-board/（双板三路：两块板 × 中英文 app.bin + 16MB FULLFLASH
+  整片镜像 + 回退件 + 引导/分区 + FLASH-WS2CH.bat / FLASH-RS485CAN.bat + 分区表校验器
+  + manifest.json + SHA256SUMS.txt）
+- 固件包入库：firmware/single-can/（单 CAN 模式：板 1 中英文 app.bin + FULLFLASH + 回退件
+  + FLASH-SingleCAN.bat + manifest.json + SHA256SUMS.txt）
+- 文档入库：单 CAN 固件方案 / 双板三路方案 / PARTY-ONLY 实现规格 / 固件对比分析 /
+  开源度审计 / P4can 接线表与采购单 / 供电取电方案（手套箱 USB 与 12V 对比）
+- README（中英）改写：新增配置矩阵（单 CAN / 双 CAN / 双板三路）、固件下载目录说明与
+  SHA256 校验步骤；更新器仓库常量改为 T2CAN_FW_REPO="zeenwee/waveshare-1or2can-EAP"
+- 姊妹仓库 zeenwee/waveshare-2plus1can-EAP 的 release 资产继续提供 .12 版本下载
+-
 - 双板三路 CAN：新增 Waveshare ESP32-S3-RS485-CAN 板型（PARTY_ONLY 拓扑），
   与 ESP32-S3-CAN-2CH 组成 2+1 三路，解开 Advanced EAP 与扭矩 NAG 的二选一
 - 拓扑驱动重构：拓扑角色表成为唯一真值源，新增板级 CAN 控制器能力集门控

@@ -1,15 +1,20 @@
-# waveshare-2+1can-EAP
+# waveshare-1or2can-EAP
 
-> 仓库地址：<https://github.com/zeenwee/waveshare-2plus1can-EAP>
-> （GitHub 不允许仓库名里出现 `+`，会被强制改成 `-`，所以 URL 上拼作 `2plus1can`；
-> 项目名本身仍是 `waveshare-2+1can-EAP`。）
+> 仓库地址：<https://github.com/zeenwee/waveshare-1or2can-EAP>
 
-**用两块 Waveshare ESP32-S3 板子，把 Tesla Model 3/Y（X179）的三对 CAN 总线全部接上。**
+**同一套源码，同时兼容「单 CAN」和「双 CAN」两种配置**——一块板单通道、双通道都能跑；
+再配第二块板，就能把 Tesla Model 3/Y（X179）的三对 CAN 总线全部接上。
+
+| 配置 | 硬件 | 覆盖总线 | 固件 |
+|---|---|---|---|
+| **单 CAN** | `ESP32-S3-CAN-2CH`，面板切「单 CAN 模式」 | 1 对 | [`firmware/single-can/`](firmware/single-can/) |
+| **双 CAN** | `ESP32-S3-CAN-2CH` 双通道 | 2 对（Body + Chassis） | [`firmware/dual-board/`](firmware/dual-board/) 板 1 产物 |
+| **双板三路** | `ESP32-S3-CAN-2CH` + `ESP32-S3-RS485-CAN` | 3 对（Party + Body + Chassis） | [`firmware/dual-board/`](firmware/dual-board/) 两块板产物 |
 
 单块 `ESP32-S3-CAN-2CH` 只有两个 CAN 通道，而 X179 上有三对总线（Party / Body / Chassis）。
 结果是常规 3/Y 上 **Advanced EAP 与扭矩 NAG 物理上二选一**——总有一半功能用不了。
 
-本仓库加第二块板（`ESP32-S3-RS485-CAN`）补上第三路，把这个二选一解开：
+用第二块板（`ESP32-S3-RS485-CAN`）补上第三路，就能把这个二选一解开：
 
 |  | 板 1 | 板 2 |
 |---|---|---|
@@ -20,8 +25,9 @@
 | 面板拓扑 | Body + Chassis | Party only |
 | 负责的功能 | Advanced EAP、TSL9 NAG、0x331 补发、TLSSC 恢复、EU Unlock/Summon R79、ISA 抑制、ULC 0x3F8、Body Controls、踏板 0x334、电池预热 | 扭矩 NAG |
 
-**一份源码，两个产物。** 同一份代码用 `-DBOARD_WAVESHARE_S3_CAN_2CH` 或
-`-DBOARD_WAVESHARE_S3_RS485_CAN` 编译，固件版本号两块板相同。
+**一份源码，多套产物。** 同一份代码用 `-DBOARD_WAVESHARE_S3_CAN_2CH` 或
+`-DBOARD_WAVESHARE_S3_RS485_CAN` 编译，固件版本号两块板相同；
+板 1 的**单 CAN 模式由面板开关切换，不需要另编译一套固件**。
 
 ---
 
@@ -139,14 +145,22 @@ X179 的三对总线分工是固定的，而 CAN 通道只有两个：
 
 ## 下载
 
-固件包在 GitHub Release 上（**pre-release**，未实车验证）：
+固件**直接放在本仓库里**，不用再去 Release 页面翻：
 
-<https://github.com/zeenwee/waveshare-2plus1can-EAP/releases/tag/v3.30.3-ws2ch.12>
+| 目录 | 内容 | 适用 |
+|---|---|---|
+| [`firmware/dual-board/`](firmware/dual-board/) | 板 1（`ESP32-S3-CAN-2CH`，双 CAN）+ 板 2（`ESP32-S3-RS485-CAN`，单总线 Party）**两块板的中英文 `app.bin` 与 16 MB `FULLFLASH` 整片镜像**、回退件、引导/分区、`FLASH-WS2CH.bat`、`FLASH-RS485CAN.bat`、`verify_partition.py`、`manifest.json`、`SHA256SUMS.txt` | 双板三路；只用板 1 时取板 1 产物 |
+| [`firmware/single-can/`](firmware/single-can/) | **单 CAN 模式**包：板 1 跑单通道时的中英文 `app.bin` + `FULLFLASH`、回退件、`FLASH-SingleCAN.bat`、`manifest.json`、`SHA256SUMS.txt` | 单 CAN 配置 |
 
-| 资产 | 说明 |
-|---|---|
-| `T2CAN-3CAN-DualBoard-package.zip` | 完整固件包：两块板 × 中英文 `app.bin` + `FULLFLASH` 整片镜像、板 1 的引导/分区、刷机脚本、分区表校验器、`manifest.json`、`SHA256SUMS.txt`、接线与功能说明 |
-| `manifest.json` | 每份固件的 sha256 与字节数 |
+刷机前先核对哈希：
+
+```powershell
+cd firmware\dual-board
+Get-FileHash -Algorithm SHA256 .\firmware\*.bin    # 与 SHA256SUMS.txt / manifest.json 对照
+```
+
+> 同版本号的 Release 资产在姊妹仓库
+> [`zeenwee/waveshare-2plus1can-EAP`](https://github.com/zeenwee/waveshare-2plus1can-EAP/releases/tag/v3.30.3-ws2ch.12)（**pre-release**，未实车验证）。
 
 仓库 [`dist/`](dist/) 目录是固件存档：`.6`–`.10` 是上游单板的历史版本（与上游 release 同名同内容），
 **双板线从 `.12` 开始**。`.11` 号段归上游（上游的 `.11` 是一条 pre-release），
@@ -163,7 +177,7 @@ X179 的三对总线分工是固定的，而 CAN 通道只有两个：
 >   手动点一下「Install update」就会装上去，丢掉 PARTY_ONLY 拓扑与板型门控。
 >
 > 双板升级请用网页里的 **Upload an Arduino application .bin**，或包内的 `FLASH-*.bat`。
-> 想让更新器指向本仓库，在编译参数里定义 `T2CAN_FW_REPO="zeenwee/waveshare-2plus1can-EAP"` 即可。
+> 想让更新器指向本仓库，在编译参数里定义 `T2CAN_FW_REPO="zeenwee/waveshare-1or2can-EAP"` 即可。
 
 ---
 
@@ -172,6 +186,8 @@ X179 的三对总线分工是固定的，而 CAN 通道只有两个：
 ```
 flashing\FLASH-WS2CH.bat COM3       # 板 1
 flashing\FLASH-RS485CAN.bat COM3    # 板 2（自带分区表读取与校验闸门）
+
+firmware\single-can\FLASH-SingleCAN.bat COM3   # 板 1 跑单 CAN 模式
 ```
 
 两个脚本都只写 **app0 分区（0x10000）**，不动 bootloader / partitions / NVS——
@@ -238,6 +254,8 @@ vehicle_logic.h / web_api.h         功能门控与 Web API
 dashboard_source.html               英文面板源码
 zh-CN/                              中文面板源码
 flashing/                           刷机脚本与分区表校验工具
+firmware/dual-board/                双板三路固件包（两块板 × 中英文 + 整片镜像 + 刷机脚本）
+firmware/single-can/                单 CAN 模式固件包（app.bin + 整片镜像 + 刷机脚本）
 docs/                               接线、构建、变更记录、双板方案与实现规格
 tests/                              测试套件
 tools/                              面板构建、发布等工具

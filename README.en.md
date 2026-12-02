@@ -1,18 +1,22 @@
-# waveshare-2+1can-EAP
+# waveshare-1or2can-EAP
 
-> Repository: <https://github.com/zeenwee/waveshare-2plus1can-EAP>
-> (GitHub does not allow `+` in repository names and silently rewrites it to `-`,
-> hence `2plus1can` in the URL; the project name itself is still
-> `waveshare-2+1can-EAP`.)
+> Repository: <https://github.com/zeenwee/waveshare-1or2can-EAP>
 
-**Two Waveshare ESP32-S3 boards that cover all three CAN buses of a Tesla Model 3/Y (X179).**
+**One source tree that supports both single-CAN and dual-CAN configurations** — one board in
+single-channel or dual-channel mode; add a second board and you cover all three CAN buses of a
+Tesla Model 3/Y (X179).
+
+| Configuration | Hardware | Buses covered | Firmware |
+|---|---|---|---|
+| **Single CAN** | `ESP32-S3-CAN-2CH`, "single CAN mode" in the panel | 1 pair | [`firmware/single-can/`](firmware/single-can/) |
+| **Dual CAN** | `ESP32-S3-CAN-2CH`, both channels | 2 pairs (Body + Chassis) | [`firmware/dual-board/`](firmware/dual-board/) board 1 artifact |
+| **Dual board, 3 buses** | `ESP32-S3-CAN-2CH` + `ESP32-S3-RS485-CAN` | 3 pairs (Party + Body + Chassis) | [`firmware/dual-board/`](firmware/dual-board/) both board artifacts |
 
 A single `ESP32-S3-CAN-2CH` has only two CAN channels, while the X179 exposes three bus pairs
 (Party / Body / Chassis). On a regular 3/Y that means **Advanced EAP and torque NAG are physically
 mutually exclusive** — one of them can never be used.
 
-This repo adds a second board (`ESP32-S3-RS485-CAN`) to supply the third channel and removes the
-either/or:
+A second board (`ESP32-S3-RS485-CAN`) supplies the third channel and removes the either/or:
 
 |  | Board 1 | Board 2 |
 |---|---|---|
@@ -23,9 +27,9 @@ either/or:
 | Panel topology | Body + Chassis | Party only |
 | Owns | Advanced EAP, TSL9 NAG, 0x331 no-reboot, TLSSC restore, EU Unlock/Summon R79, ISA suppression, ULC 0x3F8, Body Controls, pedal map 0x334, battery preheat | Torque NAG |
 
-**One source tree, two artifacts.** The same code is compiled with either
+**One source tree, several artifacts.** The same code is compiled with either
 `-DBOARD_WAVESHARE_S3_CAN_2CH` or `-DBOARD_WAVESHARE_S3_RS485_CAN`; both boards report the same
-firmware version.
+firmware version. Board 1's **single CAN mode is a panel switch — it needs no separate build**.
 
 ---
 
@@ -149,14 +153,23 @@ Full pin table: [docs/WIRING_X179.md](docs/WIRING_X179.md).
 
 ## Download
 
-The firmware package is published as a GitHub release (**pre-release**, not yet validated on a car):
+The firmware lives **in this repository** — no hunting through release pages:
 
-<https://github.com/zeenwee/waveshare-2plus1can-EAP/releases/tag/v3.30.3-ws2ch.12>
+| Directory | Contents | Use for |
+|---|---|---|
+| [`firmware/dual-board/`](firmware/dual-board/) | Board 1 (`ESP32-S3-CAN-2CH`, dual CAN) + board 2 (`ESP32-S3-RS485-CAN`, single-bus Party): **EN and ZH `app.bin` plus 16 MB `FULLFLASH` images for both boards**, rollback images, bootloader/partitions, `FLASH-WS2CH.bat`, `FLASH-RS485CAN.bat`, `verify_partition.py`, `manifest.json`, `SHA256SUMS.txt` | Dual board, 3 buses; or board 1 only |
+| [`firmware/single-can/`](firmware/single-can/) | **Single CAN mode** package: EN and ZH `app.bin` + `FULLFLASH` for board 1 in single-channel mode, rollback image, `FLASH-SingleCAN.bat`, `manifest.json`, `SHA256SUMS.txt` | Single CAN configuration |
 
-| Asset | Contents |
-|---|---|
-| `T2CAN-3CAN-DualBoard-package.zip` | Full package: `app.bin` + `FULLFLASH` images for both boards in EN and ZH, board 1's bootloader/partitions, flash scripts, partition-table validator, `manifest.json`, `SHA256SUMS.txt`, wiring and feature notes |
-| `manifest.json` | sha256 and byte size of every firmware image |
+Verify the hashes before flashing:
+
+```powershell
+cd firmware\dual-board
+Get-FileHash -Algorithm SHA256 .\firmware\*.bin    # compare with SHA256SUMS.txt / manifest.json
+```
+
+> The release assets for the same version live in the sibling repository
+> [`zeenwee/waveshare-2plus1can-EAP`](https://github.com/zeenwee/waveshare-2plus1can-EAP/releases/tag/v3.30.3-ws2ch.12)
+> (**pre-release**, not yet validated on a car).
 
 The repository's [`dist/`](dist/) directory is the firmware archive: `.6`–`.10` are the upstream
 single-board historical builds (same names, same bytes as the upstream releases), and the
@@ -179,7 +192,7 @@ same-named/different-content binary.
 >
 > Upgrade the dual-board build with the panel's **Upload an Arduino application .bin**, or with the
 > `FLASH-*.bat` scripts in the package. To point the updater at this repository, define
-> `T2CAN_FW_REPO="zeenwee/waveshare-2plus1can-EAP"` in the build flags.
+> `T2CAN_FW_REPO="zeenwee/waveshare-1or2can-EAP"` in the build flags.
 
 ---
 
@@ -188,6 +201,8 @@ same-named/different-content binary.
 ```
 flashing\FLASH-WS2CH.bat COM3       # board 1
 flashing\FLASH-RS485CAN.bat COM3    # board 2 (reads and gates on the partition table)
+
+firmware\single-can\FLASH-SingleCAN.bat COM3   # board 1 in single CAN mode
 ```
 
 Both scripts write **only the app0 partition (0x10000)** and leave bootloader / partitions / NVS
@@ -258,6 +273,8 @@ vehicle_logic.h / web_api.h         feature gates and the web API
 dashboard_source.html               English dashboard source
 zh-CN/                              Chinese dashboard source
 flashing/                           flashing scripts and partition-table verifier
+firmware/dual-board/                dual-board firmware package (both boards, EN + ZH, full images)
+firmware/single-can/                single CAN mode firmware package (app.bin + full image + flasher)
 docs/                               wiring, build, changelog, dual-board plan and spec
 tests/                              test suite
 tools/                              dashboard build, release helpers
