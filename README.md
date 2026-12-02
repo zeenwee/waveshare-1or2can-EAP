@@ -1,5 +1,9 @@
 # waveshare-2+1can-EAP
 
+> 仓库地址：<https://github.com/zeenwee/waveshare-2plus1can-EAP>
+> （GitHub 不允许仓库名里出现 `+`，会被强制改成 `-`，所以 URL 上拼作 `2plus1can`；
+> 项目名本身仍是 `waveshare-2+1can-EAP`。）
+
 **用两块 Waveshare ESP32-S3 板子，把 Tesla Model 3/Y（X179）的三对 CAN 总线全部接上。**
 
 单块 `ESP32-S3-CAN-2CH` 只有两个 CAN 通道，而 X179 上有三对总线（Party / Body / Chassis）。

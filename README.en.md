@@ -1,5 +1,10 @@
 # waveshare-2+1can-EAP
 
+> Repository: <https://github.com/zeenwee/waveshare-2plus1can-EAP>
+> (GitHub does not allow `+` in repository names and silently rewrites it to `-`,
+> hence `2plus1can` in the URL; the project name itself is still
+> `waveshare-2+1can-EAP`.)
+
 **Two Waveshare ESP32-S3 boards that cover all three CAN buses of a Tesla Model 3/Y (X179).**
 
 A single `ESP32-S3-CAN-2CH` has only two CAN channels, while the X179 exposes three bus pairs
