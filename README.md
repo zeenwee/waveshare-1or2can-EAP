@@ -12,11 +12,17 @@
 | 写入地址 | app0 `0x10000`（bootloader / partitions / NVS 不动，车型与危险区开关全部保留） |
 | 刷入记录 | 2026-12-01 20:28，COM3，板子 MAC `c4:9e:7e:0f:c0:b0`（ESP32-S3 rev v0.2） |
 | 回读校验 | `Verification successful (digest matched)` ✅ |
+| 源码标签 | [`v3.30.3-ws2ch.11-singlcan`](https://github.com/zeenwee/waveshare-1or2can-EAP/releases/tag/v3.30.3-ws2ch.11-singlcan) → 提交 `1b54261`，**已逐字节溯源并复现核验** → [`docs/REPRODUCE.md`](docs/REPRODUCE.md) |
 
 **它是什么**：跑在微雪 `ESP32-S3-CAN-2CH`（双 CAN 硬件）上的**单 CAN 固件**——
-你这台 Model Y Legacy 的 X179 上 **9/10（Body CAN）是空脚**，这份固件把 CAN A 当作
-「合法缺席」而不是故障（面板 CAN A 徽章 `ABSENT`、`canAAbsent: true`），
+把 CAN A 当作「合法缺席」而不是故障（面板 CAN A 徽章 `ABSENT`、`canAAbsent: true`），
 因此**不再出现每 11~15 秒一次硬重启**（实测对照：故障版 176 秒内 +16 次）。
+
+> ⚠️ **9/10（Body CAN）在这台车上到底是空脚还是线束问题，仓库里存着两个相反的说法**
+> （本 README 与 `firmware/single-can/README-SingleCAN.md` 记「空脚」，
+> `docs/dual-3can-board-plan.md` 记「线束问题，已定位解决【用户确认】」）——
+> 用一次万用表实测收口：[#3](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/3)。
+> **固件对两种情况都安全**：单 CAN 模式把 CAN A 缺席当作合法状态处理。
 
 **屏蔽 9/10 与换回来的方式**：
 
@@ -344,9 +350,37 @@ closed course, a test bench, or your own car. Source, firmware, docs and the ins
 
 ## 已知未决问题
 
-`0x370` / `0x399` 属于哪条总线，目前**没有实车判定**（本项目文档写 Party，
-社区资料有写 Chassis 的）。这直接决定板 2 有没有可用功能：
-若 0x370 实际在 Chassis，板 2 就没有功能。
+下面每一条都有对应的 GitHub issue，**写明了现状、判定方法和关闭条件**——
+不再有悬空的待确认项。需要实物或仪表才能关闭的，标签是 `needs-vehicle` /
+`needs-meter` / `needs-hardware`；只要一个答案就能关闭的，标签是 `needs-answer`。
 
-判定办法：板 1 切回双 CAN 后，用 `driver_monitor_capture` 让 CAN A / CAN B 同时监听，
-看 `0x370` 出现在哪一路。
+| # | 问题 | 影响 | 关闭条件 | 标签 |
+|---|---|---|---|---|
+| [#1](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/1) | `0x370` / `0x399` 属于 Party 还是 Chassis，**没有实车判定** | 决定板 2 有没有功能可用：若 `0x370` 在 Chassis，板 2 拿不到扭矩 NAG | 板 1 切回双 CAN，`POST /api/drivermonitor/start` 抓包 2~5 分钟，`GET /api/drivermonitor/log.csv` 里看 `0x370`/`0x399` 落在哪一路（固件的 `targetFrame()` 已把这两个 ID 列为目标帧） | `needs-vehicle` |
+| [#2](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/2) | 板 2（`ESP32-S3-RS485-CAN`）分区表与板 1 不同 | **唯一不可逆的风险**：照抄板 1 的分区表会写坏板 2 分区 | 板 2 到手后、刷任何固件之前 `read_flash 0x8000 0x1000` 读回它自己的分区表，三方逐字节比对 | `needs-hardware` |
+| [#3](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/3) | X179 针脚实测未做，**且仓库里对 9/10 有两个互相矛盾的说法** | 同时决定：单 CAN 固件的适用范围、双板三路方案是否成立、采购单要不要买 P4 板 | 万用表 200 Ω 档量 13/14、2/3、9/10、4/5 的 H-L（≈60 Ω / ≈120 Ω / ∞ 三种读数） | `needs-meter` |
+| [#4](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/4) | 手套箱 USB 口实际电流、双板 WiFi 满负荷 5V 峰值电流未实测 | 供电方案的电流预算仍是推算值 | USB 电流表实测两项，回填 `docs/power-supply-usb-vs-12v.md` §2/§3 | `needs-meter` |
+| [#5](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/5) | 供电取电方案三问未答：生产日期 / 行车记录仪介质 / 是否需要停车常电 | 取电方案无法定稿 | 三个答案即可，回填 `docs/power-supply-usb-vs-12v.md` §6 | `needs-answer` |
+
+### 关于 #3 里那个矛盾
+
+仓库里关于**这台车**的 9/10（Body CAN）有两处相反的表述：
+
+- `README.md` 与 `firmware/single-can/README-SingleCAN.md`：**「9/10 是空脚」**（2026-12-01）
+- `docs/dual-3can-board-plan.md` §0：**「9/10 之前不通是线束问题，已定位解决【用户确认】」**（2026-12-02）
+
+本仓库不替用户裁决，用一次万用表实测收口（见 #3）。
+**固件本身对两种情况都安全**：单 CAN 模式把 CAN A 缺席当作「合法缺席」处理，
+所以无论 9/10 是空脚还是线束问题，这份固件的硬重启问题都不会回来。
+
+---
+
+## 这份固件的源码与复现
+
+| 项 | 值 |
+|---|---|
+| 源码标签 | [`v3.30.3-ws2ch.11-singlcan`](https://github.com/zeenwee/waveshare-1or2can-EAP/releases/tag/v3.30.3-ws2ch.11-singlcan) → 提交 `1b542617010879ccc88523d155cf78c89e51dea5` |
+| 复现核验 | 从该标签干净重建，与 Release 资产**仅差 71 字节**（编译时间戳及其派生哈希），其余逐字节相同 → [`docs/REPRODUCE.md`](docs/REPRODUCE.md) |
+| 核验工具 | [`tools/verify_release_rebuild.py`](tools/verify_release_rebuild.py) |
+| 固件内嵌版本号 | `v3.30.3-ws2ch.10`（源码 `FW_VERSION` 的真实值；包名里的 `.11` 是发布批次号） |
+

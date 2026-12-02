@@ -12,12 +12,19 @@
 | Write target | app0 `0x10000` (bootloader / partitions / NVS untouched — vehicle profile and danger-zone switches survive) |
 | Flash record | 2026-12-01 20:28, COM3, board MAC `c4:9e:7e:0f:c0:b0` (ESP32-S3 rev v0.2) |
 | Read-back verify | `Verification successful (digest matched)` ✅ |
+| Source tag | [`v3.30.3-ws2ch.11-singlcan`](https://github.com/zeenwee/waveshare-1or2can-EAP/releases/tag/v3.30.3-ws2ch.11-singlcan) → commit `1b54261`, **byte-level provenance traced and rebuild verified** → [`docs/REPRODUCE.md`](docs/REPRODUCE.md) |
 
 **What it is**: a **single-CAN firmware** running on the Waveshare `ESP32-S3-CAN-2CH` (dual-CAN
-hardware) — on your Model Y Legacy the X179 **9/10 (Body CAN) pins are empty**, and this build
-treats CAN A as a **legitimate absence** rather than a fault (panel shows CAN A `ABSENT`,
-`canAAbsent: true`), so the **11–15 second hard-reboot storm is gone** (measured baseline: the
-faulty build rebooted 16 times in 176 seconds).
+hardware) — this build treats CAN A as a **legitimate absence** rather than a fault (panel shows
+CAN A `ABSENT`, `canAAbsent: true`), so the **11–15 second hard-reboot storm is gone** (measured
+baseline: the faulty build rebooted 16 times in 176 seconds).
+
+> ⚠️ **Whether X179 9/10 (Body CAN) is an empty cavity or a harness fault is recorded two
+> contradictory ways in this repository** (this README and `firmware/single-can/README-SingleCAN.md`
+> say "empty pins"; `docs/dual-3can-board-plan.md` says "harness problem, located and fixed
+> [user-confirmed]"). One multimeter measurement settles it:
+> [#3](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/3).
+> **The firmware is safe either way** — single-CAN mode treats an absent CAN A as a legitimate state.
 
 **Masking 9/10 and switching back**:
 
@@ -367,11 +374,42 @@ The complete upstream disclaimer is in
 
 ---
 
-## Known open question
+## Known open questions
 
-Which bus carries `0x370` / `0x399` has **not been determined on a real car** (this project's docs
-say Party; community write-ups say Chassis). It decides whether board 2 has any usable function
-at all — if 0x370 actually rides Chassis, board 2 does nothing.
+Every item below has a matching GitHub issue that states the current evidence, how to settle it
+and what closes it — there are no floating "to be confirmed" checkboxes left. Items that need the
+car, a multimeter or the hardware in hand carry `needs-vehicle` / `needs-meter` /
+`needs-hardware`; items that only need one answer carry `needs-answer`.
 
-How to settle it: put board 1 back into dual-CAN mode and let `driver_monitor_capture` watch CAN A
-and CAN B at the same time; the bus that carries `0x370` is the answer.
+| # | Question | Why it matters | How it closes | Labels |
+|---|---|---|---|---|
+| [#1](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/1) | Is `0x370` / `0x399` on Party or Chassis? **Never determined on a real car** | Decides whether board 2 has any usable function — if `0x370` rides Chassis, board 2 gets no torque NAG | Put board 1 back into dual-CAN, `POST /api/drivermonitor/start`, capture 2–5 min, then `GET /api/drivermonitor/log.csv` and see which bus carries `0x370` / `0x399` (the firmware's `targetFrame()` already lists both IDs) | `needs-vehicle` |
+| [#2](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/2) | Board 2 (`ESP32-S3-RS485-CAN`) has a different partition table than board 1 | **The only irreversible risk**: flashing board 1's table bricks board 2's partitions | Before flashing anything, `read_flash 0x8000 0x1000` on board 2 and compare all three copies byte for byte | `needs-hardware` |
+| [#3](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/3) | X179 pin measurement never done, **and the repo holds two contradictory claims about 9/10** | Decides the single-CAN firmware's scope, whether the dual-board three-bus plan stands, and whether the BOM needs a P4 board | Multimeter, 200 Ω range, measure H-L across 13/14, 2/3, 9/10, 4/5 (≈60 Ω / ≈120 Ω / ∞) | `needs-meter` |
+| [#4](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/4) | Glovebox USB port current and the boards' 5V peak under full Wi-Fi load are unmeasured | The power budget in `docs/power-supply-usb-vs-12v.md` is still derived, not measured | Measure both with a USB current meter, write the numbers back into §2/§3 | `needs-meter` |
+| [#5](https://github.com/zeenwee/waveshare-1or2can-EAP/issues/5) | Three supply questions unanswered: vehicle build date, dashcam media, whether parking-time power is needed | The power path cannot be finalised without them | Three answers, written back into `docs/power-supply-usb-vs-12v.md` §6 | `needs-answer` |
+
+### On the contradiction in #3
+
+Two opposite statements about **this** car's 9/10 (Body CAN) exist in the repository:
+
+- `README.md` and `firmware/single-can/README-SingleCAN.md`: **"9/10 is an empty cavity"** (2026-12-01)
+- `docs/dual-3can-board-plan.md` §0: **"9/10 not passing was a harness problem, located and fixed
+  [user-confirmed]"** (2026-12-02)
+
+This repository does not adjudicate that on the owner's behalf — one multimeter measurement
+settles it (see #3). **The firmware is safe under either reading**: single-CAN mode treats an
+absent CAN A as a legitimate state, so the hard-reboot problem does not come back either way.
+
+---
+
+## Source and reproducibility of this firmware
+
+| Item | Value |
+|---|---|
+| Source tag | [`v3.30.3-ws2ch.11-singlcan`](https://github.com/zeenwee/waveshare-1or2can-EAP/releases/tag/v3.30.3-ws2ch.11-singlcan) → commit `1b542617010879ccc88523d155cf78c89e51dea5` |
+| Provenance | The source tree actually compiled on 2026-12-01 is file-for-file identical to that commit (same git blob SHA-1; EN 477/477, ZH 476/476, zero content differences) |
+| Rebuild check | A clean rebuild from the tag differs from the release asset by **71 bytes only** — the compile timestamp and the hashes derived from it → [`docs/REPRODUCE.md`](docs/REPRODUCE.md) |
+| Verification tool | [`tools/verify_release_rebuild.py`](tools/verify_release_rebuild.py) |
+| Version inside the firmware | `v3.30.3-ws2ch.10` (the real `FW_VERSION`; the `.11` in the package and tag names is the release-train label) |
+
