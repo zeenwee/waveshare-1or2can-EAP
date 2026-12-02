@@ -36,7 +36,7 @@ static inline ContApInputs continuousApInputsLocked(uint32_t now,uint32_t e,bool
   const auto &stock=method==ContApMethod::StalkDouble?continuousApStalkStock:continuousApScrollStock;
   i.control=method==ContApMethod::StalkDouble?continuousApStalkControl:continuousApScrollControl;
   i.templateFresh=stock.valid&&stock.epoch==e&&(uint32_t)(now-stock.rxMs)<=continuousApInputFreshLimitPure(method);
-  i.transportAllowed=!canTxAdministrativeHold&&!canUsbTxHeld()&&mcpReady&&twaiReady;
+  i.transportAllowed=!canTxAdministrativeHold&&!canUsbTxHeld()&&(mcpReady||activeCanAAbsent())&&twaiReady;
   i.ownershipAllowed=!nagBusy;
   i.ambiguous=continuousApEchoAmbiguous;
   return i;

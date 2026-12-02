@@ -281,13 +281,23 @@ void setup() {
   SPI.begin(MCP2515_SCLK, MCP2515_MISO, MCP2515_MOSI, MCP2515_CS);
   mcpSpiStarted = true;
 
-  if (!mcpInitChecked()) {
-    T2CAN_SERIAL_PRINTLN("[CAN A] MCP2515 init failed! Rebooting...");
-    restartT2CanSafely();
+  if (activeCanAAbsent()) {
+    // 单 CAN 模式：CAN A（丝印 CAN_2）物理缺席。MCP2515 只做 SPI reset，
+    // 停在 configuration 模式 —— 收发器不发不收，悬空的 9/10 不会
+    // 产生假帧，也不会往总线上打错误帧。
+    if (!mcpParkForAbsentBus()) {
+      T2CAN_SERIAL_PRINTLN("[CAN A] absent-bus park failed! Rebooting...");
+      restartT2CanSafely();
+    }
+  } else {
+    if (!mcpInitChecked()) {
+      T2CAN_SERIAL_PRINTLN("[CAN A] MCP2515 init failed! Rebooting...");
+      restartT2CanSafely();
+    }
+    T2CAN_SERIAL_PRINTF("[CAN A] MCP2515 ready (500 kbps, clk=%s)\n",
+                  (MCP_CLOCK == MCP_16MHZ) ? "16MHz" :
+                  (MCP_CLOCK == MCP_8MHZ)  ? "8MHz" : "20MHz");
   }
-  T2CAN_SERIAL_PRINTF("[CAN A] MCP2515 ready (500 kbps, clk=%s)\n",
-                (MCP_CLOCK == MCP_16MHZ) ? "16MHz" :
-                (MCP_CLOCK == MCP_8MHZ)  ? "8MHz" : "20MHz");
 
   // ══ Init CAN B (TWAI) ══
   T2CAN_SERIAL_PRINTLN("[CAN B] Initializing TWAI...");
@@ -321,10 +331,16 @@ void setup() {
   bootCaptureMarkOnce(&bootCapCanInitDoneMs);
 
   // Start CAN tasks immediately after both controllers are ready/running.
-  BaseType_t retMcp = xTaskCreatePinnedToCore(canTaskMcp, "canA", 8192, nullptr, 5, &canTaskMcpHandle, 1);
-  if (retMcp != pdPASS) {
-    T2CAN_SERIAL_PRINTF("CAN A task creation failed: %d\n", retMcp);
-    restartT2CanSafely();
+  // 单 CAN 模式：CAN A 缺席 → 不创建 CAN A 采集任务。
+  if (!activeCanAAbsent()) {
+    BaseType_t retMcp = xTaskCreatePinnedToCore(canTaskMcp, "canA", 8192, nullptr, 5, &canTaskMcpHandle, 1);
+    if (retMcp != pdPASS) {
+      T2CAN_SERIAL_PRINTF("CAN A task creation failed: %d\n", retMcp);
+      restartT2CanSafely();
+    }
+  } else {
+    canTaskMcpQuiesced = true;   // 任务不存在：停止流程不必等它归位
+    T2CAN_SERIAL_PRINTLN("[CAN A] absent-bus mode: CAN A RX task not started");
   }
 
   BaseType_t retTwai = xTaskCreatePinnedToCore(canTaskTwai, "canB", 8192, nullptr, 4, &canTaskTwaiHandle, 1);

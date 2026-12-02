@@ -771,6 +771,13 @@ static void canTaskTwai(void* arg) {
                                      (uint32_t)millis());
     // TLSSC 0x331 补发优先：放在 R79/AP/TSL9 注入之前，先拿屏障、先入队，
     // 保证车机启动读 DAS 配置的总线上有 SELF_DRIVING 的 0x331。
+    //
+    // 单 CAN 模式：CAN A 缺席 → 在 TX 屏障里把 CAN A 记为「已新鲜」。
+    // 这样 CAN_TX_FRESH_BOTH 的门槛（例如 doInjectTlsscRestore 的 0x331
+    // 注入）实际只要求 CAN B 有活帧，与 tlssc_replay 的 VH-only 屏障一致。
+    // canTxMarkFresh 内部有原子快速路径，已置位时几乎零开销；
+    // 每次恢复失效屏障后，下一轮服务会重新补上这一位。
+    if (activeCanAAbsent()) canTxMarkFresh(CAN_TX_FRESH_PARTY);
     tlsNrTick();
     refreshSummonState();
     driverWindowLabServiceTick();
@@ -946,7 +953,29 @@ static void requestCanSubsystemRestart(uint8_t reason, uint8_t diagReason) {
   portEXIT_CRITICAL(&canRecoveryMux);
 }
 
+// 单 CAN 模式：CAN A 物理缺席。把 MCP2515 停在 configuration 模式
+//（只做 SPI reset，不设 bitrate / 不进 normal mode），收发器因此
+//  - RX 不使能：不会从悬空的 9/10 收到假帧
+//  - TX 保持 recessive：不会因为浮空噪声而往总线上打错误帧
+// mcpReady 保持 false：所有走 CAN A 的注入路径自动被挡住。
+static bool mcpParkForAbsentBus() {
+  mcpReady = false;
+  const MCP2515::ERROR resetErr = Can_A.reset();
+  delay(2);
+  mcpState = 0;
+  if (resetErr != MCP2515::ERROR_OK) {
+    T2CAN_SERIAL_PRINTF("[CAN A] absent-bus park failed: reset=%d\n", (int)resetErr);
+    return false;
+  }
+  T2CAN_SERIAL_PRINTLN("[CAN A] absent-bus mode: MCP2515 parked, CAN A silent");
+  return true;
+}
+
 static bool recoveryMcpColdInit() {
+  if (activeCanAAbsent()) {
+    // CAN A 缺席：不做冷初始化，也不要碰 SPI 之外的任何东西。
+    return mcpParkForAbsentBus();
+  }
   mcpReady = false;
   if (mcpSpiStarted) {
     SPI.end();
@@ -1146,8 +1175,11 @@ static void recoveryStopCanTasks() {
   canTaskTwaiQuiesced = false;
 
   uint32_t start = (uint32_t)millis();
+  // 单 CAN 模式：CAN A 任务不存在，不会自行归位 —— 不要空等 300 ms。
+  const bool mcpTaskExists = (canTaskMcpHandle != nullptr);
   while ((!canTaskMcpQuiesced || !canTaskTwaiQuiesced) &&
          (uint32_t)((uint32_t)millis() - start) < 300) {
+    if (!mcpTaskExists && canTaskTwaiQuiesced) break;
     vTaskDelay(pdMS_TO_TICKS(5));
   }
 
@@ -1169,15 +1201,24 @@ static void recoveryStopCanTasks() {
 }
 
 static bool recoveryStartCanTasks() {
-  BaseType_t a = xTaskCreatePinnedToCore(canTaskMcp, "canA", 8192, nullptr, 5, &canTaskMcpHandle, 1);
-  if (a != pdPASS) {
+  // 单 CAN 模式：CAN A 缺席 → 不创建 CAN A 采集任务。
+  if (!activeCanAAbsent()) {
+    BaseType_t a = xTaskCreatePinnedToCore(canTaskMcp, "canA", 8192, nullptr, 5, &canTaskMcpHandle, 1);
+    if (a != pdPASS) {
+      canTaskMcpHandle = nullptr;
+      return false;
+    }
+  } else {
     canTaskMcpHandle = nullptr;
-    return false;
+    canTaskMcpQuiesced = true;   // 任务不存在：停止流程不必等它归位
   }
   BaseType_t b = xTaskCreatePinnedToCore(canTaskTwai, "canB", 8192, nullptr, 4, &canTaskTwaiHandle, 1);
   if (b != pdPASS) {
-    vTaskDelete(canTaskMcpHandle);
-    canTaskMcpHandle = nullptr;
+    if (canTaskMcpHandle) {
+      vTaskDelete(canTaskMcpHandle);
+      canTaskMcpHandle = nullptr;
+      canTaskMcpQuiesced = false;
+    }
     canTaskTwaiHandle = nullptr;
     return false;
   }
@@ -1341,6 +1382,16 @@ static void canSupervisorTask(void* arg) {
 
       if (canUsbPassive()) {
         // A single connected bus or sleeping vehicle is normal in survey mode.
+        recoveryOneBusStaleStartMs = 0;
+        recoveryWakeAcquireStartMs = 0;
+      } else if (activeCanAAbsent()) {
+        // 单 CAN 模式：CAN A 物理缺席是合法状态，不是故障。
+        //
+        // 关键后果：本分支排在 bothFresh 之前，所以单 CAN 永远不会进入
+        // cold-acquire 分支，也就永远不会触发
+        // CAN_SUP_HARD_ACQUIRE / CAN_REC_COLD_ACQUIRE_TIMEOUT。
+        // 这正是「CAN B 一直有活帧 + CAN A 永远收不到」时那种
+        // 每 11~15 秒硬拆一次 TWAI（CAN B 盲 ~163 ms）的根因。
         recoveryOneBusStaleStartMs = 0;
         recoveryWakeAcquireStartMs = 0;
       } else if (bothFresh) {

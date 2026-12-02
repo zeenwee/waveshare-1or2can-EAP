@@ -374,6 +374,25 @@ static constexpr const char *VEHICLE_MIGRATION_NOTICE_KEY = "migNotice";
 static volatile uint8_t activeVehicleProfile = VEHICLE_PROFILE_NONE;
 static volatile uint8_t activeVehicleTopology = VEHICLE_TOPOLOGY_NONE;
 static volatile uint8_t activeTurnSignalVariant = TURN_SIGNAL_UNSET;
+
+// ── 单 CAN 模式：CAN A（丝印 CAN_2 / XL2515）物理缺席 ──────────────
+//
+// 某些车（无 Advanced EAP 的常规 3/Y）只有 Party + Chassis 两路总线，
+// X179 的 9/10（Body）在该车上是空脚。此时 CAN A 永远收不到帧，
+// 现有监督器会把「CAN B 有活帧 + CAN A 无帧」判成故障并进入
+// 冷启动采集重试；而 CAN B 一直有活帧会让重试计数被反复清零，
+// 于是每 11~15 秒硬重启一次整个 CAN 子系统（TWAI 拆装），CAN B
+// 每次盲 ~163 ms。这与「车机反复重启」的时间尺度一致。
+//
+// 开启本模式后固件把 CAN A 当作「合法缺席」：
+//   · 不初始化 / 不采集 MCP2515（收发器停在 configuration，不会在总线上发东西）
+//   · 监督器不再因为 CAN A 未就绪而触发冷启动硬重启
+//   · 所有依赖 CAN A 的功能按不可用处理（见下方 active* 包装）
+//   · 0x331 免重启补发与 TLSSC 恢复注入仍完整保留（两者都只走 CAN B）
+//
+// 默认开启：本固件包就是「单 CAN 专用包」。改接线到 Party 之后，
+// 在面板上关掉这个开关即可恢复 CAN A。
+static volatile bool canAAbsent = true;
 static volatile bool vehicleProfileSetupMode = true;
 static volatile bool vehicleProfileMigrationNotice = false;
 static volatile bool vehicleProfileNvsError = false;
@@ -392,12 +411,20 @@ static inline uint16_t activeAutopilotControlId() {
   return activeProfileIsModelS2017() ? 0x3EEu : 0x3FDu;
 }
 
+// 单 CAN 模式：CAN A 缺席时，所有「CAN A 承载了什么」的判定一律为假。
+// 纯函数 vehicleProfile* 保持无状态；缺席语义只在这一层生效。
+static inline bool activeCanAAbsent() {
+  return canAAbsent;
+}
+
 static inline bool activeCanAIsParty() {
-  return vehicleProfileCanAIsParty(activeVehicleProfile, activeVehicleTopology);
+  return !activeCanAAbsent() &&
+         vehicleProfileCanAIsParty(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeCanAIsBody() {
-  return vehicleProfileCanAIsBody(activeVehicleProfile, activeVehicleTopology);
+  return !activeCanAAbsent() &&
+         vehicleProfileCanAIsBody(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeCanBIsChassis() {
@@ -416,12 +443,14 @@ static inline bool activeProfileTsl9InputOnBodyCanA() {
 
 
 static inline bool activeProfileNagSupported() {
-  return vehicleProfileNagSupported(activeVehicleProfile, activeVehicleTopology);
+  return !activeCanAAbsent() &&
+         vehicleProfileNagSupported(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileNagTorqueSupported() {
-  return vehicleProfileNagTorqueSupported(
-      activeVehicleProfile, activeVehicleTopology);
+  return !activeCanAAbsent() &&
+         vehicleProfileNagTorqueSupported(
+             activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileIsaSuppressionSupported() {
@@ -430,33 +459,44 @@ static inline bool activeProfileIsaSuppressionSupported() {
 }
 
 static inline bool activeProfileNagTsl9Supported() {
-  return vehicleProfileNagTsl9Supported(
-      activeVehicleProfile, activeVehicleTopology);
+  return !activeCanAAbsent() &&
+         vehicleProfileNagTsl9Supported(
+             activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileNagTsl9OnBody39B() {
-  return vehicleProfileNagTsl9OnBody39B(
-      activeVehicleProfile, activeVehicleTopology);
+  return !activeCanAAbsent() &&
+         vehicleProfileNagTsl9OnBody39B(
+             activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileAdvancedEapSupported() {
-  return vehicleProfileAdvancedEapSupported(activeVehicleProfile, activeVehicleTopology);
+  return !activeCanAAbsent() &&
+         vehicleProfileAdvancedEapSupported(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileBodyControlsSupported() {
-  return vehicleProfileBodyControlsSupported(activeVehicleProfile, activeVehicleTopology);
+  return !activeCanAAbsent() &&
+         vehicleProfileBodyControlsSupported(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfilePedalMapSupported() {
-  return vehicleProfilePedalMapSupported(activeVehicleProfile, activeVehicleTopology);
+  return !activeCanAAbsent() &&
+         vehicleProfilePedalMapSupported(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfilePreheatSupported() {
+  // 标准 3/Y 的 Vehicle/Body 总线在 CAN A：CAN A 缺席时预热不可用。
+  // Model Y L 的 Vehicle/Body 在 CAN B（VH），不受 CAN A 缺席影响。
+  if (activeCanAAbsent() &&
+      vehicleProfileVehicleBusOnCanA(activeVehicleProfile, activeVehicleTopology))
+    return false;
   return vehicleProfilePreheatSupported(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileVehicleBusOnCanA() {
-  return vehicleProfileVehicleBusOnCanA(activeVehicleProfile, activeVehicleTopology);
+  return !activeCanAAbsent() &&
+         vehicleProfileVehicleBusOnCanA(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileVehicleBusOnCanB() {
@@ -464,6 +504,10 @@ static inline bool activeProfileVehicleBusOnCanB() {
 }
 
 static inline bool activeProfileApDriveProfileSupported() {
+  // AP Drive Profile 走 0x334：标准 3/Y 在 CAN A，Model Y L 在 CAN B。
+  if (activeCanAAbsent() &&
+      vehicleProfileVehicleBusOnCanA(activeVehicleProfile, activeVehicleTopology))
+    return false;
   return vehicleProfileApDriveProfileSupported(activeVehicleProfile, activeVehicleTopology);
 }
 
@@ -472,7 +516,8 @@ static inline bool activeProfileUlcNoConfirmSupported() {
 }
 
 static inline bool activeProfileNagGateDependsOnCanB() {
-  return vehicleProfileNagGateDependsOnCanB(activeVehicleProfile, activeVehicleTopology);
+  return !activeCanAAbsent() &&
+         vehicleProfileNagGateDependsOnCanB(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileR79Hw3Supported() {

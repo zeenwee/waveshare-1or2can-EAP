@@ -309,6 +309,7 @@ static String nagStatsToJson() {
   jw.u32("dasAgeMs", (uint32_t)((dasLast == 0) ? 999999UL : (uint32_t)(now-dasLast)));
   jw.u32("stStaleMs", (uint32_t)((c.lastSteeringMs == 0) ? 999999UL : (now - c.lastSteeringMs)));
   jw.i32("canAState", (int32_t)(mcpState));
+  jw.boolean("canAAbsent", canAAbsent);
   jw.boolean("apActive", apValid && apActive);
   jw.u32("lastTxAgeMs", (uint32_t)(lastTx ? (uint32_t)(now-lastTx) : 999999UL));
   jw.u32("maxTxGapMs", maxGap);
@@ -1195,6 +1196,7 @@ static String systemStatsToJson() {
   jw.u32("uptimeS", (uint32_t)((millis() - bootTime) / 1000));
   jw.boolean("mcpReady", mcpReady);
   jw.u32("mcpState", (uint32_t)(mcpState));
+  jw.boolean("canAAbsent", canAAbsent);
   jw.boolean("twaiReady", twaiReady);
   const CanTrafficUiSnapshot traffic = canTrafficUiSnapshot();
   jw.boolean("mcpTrafficSeen", traffic.mcpSeen);
@@ -4192,6 +4194,7 @@ static String v3FeaturePolicyJson() {
   jw.boolean("tlsscRestore", tlsscRestoreEnabled);
   jw.boolean("tlsscRestoreSupported", activeProfileTlsscRestoreSupported());
   jw.boolean("bannedSupported", activeProfileBannedCarSupported());
+  jw.boolean("canAAbsent", canAAbsent);
   jw.boolean("s3xy", s3xyBluetoothMasterIsEnabled());
   jw.finish();
   return j;
@@ -4600,6 +4603,30 @@ static void httpFeatureTlsscRestore() {
   }
   featureCfgRuntimeRestore(next);
   server.send(200, "application/json", v3FeaturePolicyJson());
+}
+
+// 单 CAN 模式开关：CAN A（丝印 CAN_2 / XL2515）物理缺席。
+//
+// 开启后固件不初始化、不采集 CAN A，CAN 监督器也不再因为「CAN A 收不到帧」
+// 触发冷启动硬重启 —— 那正是「CAN B 一直有活帧 + CAN A 是死脚」时每 11~15 秒
+// 拆一次整个 CAN 子系统（CAN B 盲 ~163 ms）的根因。
+//
+// 切换会改变 CAN 任务结构（上电时是否创建 CAN A 采集任务），
+// 因此必须整机重启才生效：本接口只负责落盘，调用方负责重启。
+static void httpFeatureCanAAbsent() {
+  bool absent;
+  if (!httpBoolArg("enabled", absent)) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid enabled\"}");
+    return;
+  }
+  if (!canAAbsentApply(absent)) {
+    server.send(500, "application/json", "{\"ok\":false,\"error\":\"Settings could not be saved\"}");
+    return;
+  }
+  String j = v3FeaturePolicyJson();
+  // 面板据此提示「需重启生效」。
+  j.replace("\"ok\":true", "\"ok\":true,\"rebootRequired\":true");
+  server.send(200, "application/json", j);
 }
 
 static void httpFeatureS3xy() {
@@ -7314,6 +7341,7 @@ static void webTask(void *arg) {
     server.on("/api/features/door-cancel", HTTP_POST, httpFeatureDoorCancel);
     server.on("/api/features/ap-drive-profile", HTTP_POST, httpFeatureApDriveProfile);
     server.on("/api/features/banned", HTTP_POST, httpFeatureBanned);
+    server.on("/api/features/can-a-absent", HTTP_POST, httpFeatureCanAAbsent);
     server.on("/api/features/tlssc-restore", HTTP_POST, httpFeatureTlsscRestore);
     server.on("/api/features/preheat", HTTP_POST, httpFeaturePreheat);
     server.on("/api/preheat/stats", HTTP_GET, httpPreheatStats);

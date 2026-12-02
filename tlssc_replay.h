@@ -44,6 +44,12 @@
 #define TLS_NR_WAKE_FAST_MS    5000u  // 唤醒后的高频段长度
 #define TLS_NR_WAKE_PERIOD_MS    50u  // 高频段补发周期 = 20 Hz
 #define TLS_NR_MAX_FRAMES       600u  // 单次窗口最多补发帧数
+// 本次上电周期的补发总上限：任何一次开窗都不能把它清零。
+// 原实现里 tlsNrBurst 会在每次开窗时归零，于是「600 帧上限」这条保险
+// 永远达不到；再加上让位判据同时失效，补发就变成了永不收尾的持续注入
+// （实测 ~0.94 帧/秒）。这个绝对上限是最后一道兜底：即使前面的判据
+// 全部失效，本次上电最多也只补 2400 帧（约 4 分钟 @10 Hz）。
+#define TLS_NR_MAX_TOTAL_FRAMES 2400u
 #define TLS_NR_STOCK_FRESH_MS  2000u  // 车自己在发：2 秒内有帧就让位
 // 0x331 消失超过此值视为休眠唤醒。原值 15 s 太宽：车机唤醒后几秒内就重读 DAS，
 // 而 15 s 内重现的 0x331 不会重开窗，那一轮要等下一个休眠周期才补得上。
@@ -78,6 +84,13 @@ static volatile uint32_t tlsNrLastReplayMs = 0;
 static volatile int16_t tlsNrLastErr = 0;
 static volatile uint32_t tlsNrArmedMs = 0;
 static volatile uint16_t tlsNrBurst = 0;
+// 本次上电周期的补发总计数：只增不减，任何开窗都不能清零。
+static volatile uint32_t tlsNrTotalFrames = 0;
+// CAN 子系统内部恢复后暂停注入，等真正的总线级唤醒再开窗。
+static volatile bool tlsNrSuppressed = false;
+// 上一拍功能是否处于激活态：用于识别「刚刚从关闭切到开启」。
+static volatile bool tlsNrWasActive = false;
+static volatile uint32_t tlsNrInternalRecoveries = 0;
 static volatile uint32_t tlsNrWakeRearms = 0;
 // 总线静默锁存：进入静默时置位，静默结束后消费一次并重开窗。
 static volatile bool tlsNrBusIdleLatched = false;
@@ -97,8 +110,14 @@ static void tlsNrArmWindow(const char *why, uint32_t now) {
   tlsNrArmedMs = now ? now : 1u;
   tlsNrBurst = 0;
   tlsNrLastReplayMs = 0;
-  // 重开窗意味着车机可能刚重启并重读 DAS，此时旧的「车自己在发」判断不再成立。
-  tlsNrStockMs = 0;
+  // 注意：这里刻意「不再」把 tlsNrStockMs 清零。
+  // 原实现在开窗时清零它，导致 tlsNrTick() 里的让位判据
+  //   if (tlsNrStockMs && (now - tlsNrStockMs) < TLS_NR_STOCK_FRESH_MS)
+  // 整个窗口都因为 tlsNrStockMs==0 而被跳过 —— 补发变成无条件抢占，
+  // 车自己在发 0x331 时也照发不误。让位判据必须一直有效：
+  // 车在发 → 读改重发那条路已经覆盖 → 不与真帧抢总线。
+  // tlsNrTotalFrames 是本次上电的绝对上限，开窗也不清零。
+  tlsNrSuppressed = false;
   if (tlsNrWakeRearms != UINT32_MAX) tlsNrWakeRearms++;
   tlsNrWakeRearmCount++;
   portEXIT_CRITICAL(&tlsNrMux);
@@ -106,26 +125,42 @@ static void tlsNrArmWindow(const char *why, uint32_t now) {
                       why, (unsigned long)now);
 }
 
-// ── 唤醒判定：epoch 变化 / 恢复计数变化 / CAN B 静默后恢复 ──────────
-// 只靠「0x331 消失再出现」会漏掉两种真实场景：车机重启但 0x331 一直是热的，
-// 以及整车唤醒后 0x331 还没开始发、车机已经在读配置。因此这里用总线级信号。
+// ── 唤醒判定：总线级唤醒信号 ─────────────────────────────────────
+//
+// 原实现在这里把「tx epoch 变化」和「recovery wake count 变化」当成整车唤醒。
+// 但这两个信号全部来自板子自己的 CAN 子系统硬重启：
+//   invalidateCanTxStateForFullRecovery() → epoch++
+//   canRecoveryWakeCount++                 → 恢复计数 +1
+// 在 CAN A 是死线的情况下它每 11~15 秒变一次，于是窗口被不停重开，
+// 而每次重开都把「让位判据」和「600 帧上限」清零 → 补发永不收尾。
+//
+// 现在：内部恢复不再是唤醒信号，而是「本窗口停手」——
+// CAN 子系统刚整体恢复过，总线状态未知，此时不注入是更安全的选择；
+// 等真正的总线级唤醒（总线静默后恢复 / 0x331 消失后重现）再开新窗。
 static void tlsNrDetectWake(uint32_t now) {
   bool rearm = false;
   const char *why = nullptr;
 
   const uint32_t epoch = canTxEpochSnapshot();
-  if (epoch != 0u && tlsNrEpochSeen != 0u && epoch != tlsNrEpochSeen) {
-    rearm = true;
-    why = "tx epoch";
-  }
-  if (epoch != 0u) tlsNrEpochSeen = epoch;
-
   const uint32_t wakeCount = canRecoveryWakeCount;
-  if (tlsNrWakeCountSeen != 0u && wakeCount != tlsNrWakeCountSeen) {
-    rearm = true;
-    if (!why) why = "recovery wake";
-  }
+  const bool epochChanged =
+      (epoch != 0u && tlsNrEpochSeen != 0u && epoch != tlsNrEpochSeen);
+  const bool recoveryChanged =
+      (tlsNrWakeCountSeen != 0u && wakeCount != tlsNrWakeCountSeen);
+  if (epoch != 0u) tlsNrEpochSeen = epoch;
   tlsNrWakeCountSeen = wakeCount;
+
+  if (epochChanged || recoveryChanged) {
+    portENTER_CRITICAL(&tlsNrMux);
+    tlsNrSuppressed = true;
+    tlsNrLastReplayMs = 0;
+    portEXIT_CRITICAL(&tlsNrMux);
+    tlsNrInternalRecoveries++;
+    T2CAN_SERIAL_PRINTLN("[TLSSC] internal CAN recovery -> replay suppressed until next real wake");
+    // 这里不 return：下面的总线静默判定必须继续跑，否则会漏掉「静默 → 恢复」
+    // 这个唤醒沿（硬重启会把 lastCanBFrameMs 清零，那一拍的 gap 判据本来就失效）。
+    // 若同一拍里真的检测到总线唤醒，armWindow 会解除抑制 —— 那是更真实的事件。
+  }
 
   // 总线静默锁存：只在「静默结束」时触发一次，避免唤醒后每帧都重开窗。
   const uint32_t lastB = lastCanBFrameMs;
@@ -136,7 +171,7 @@ static void tlsNrDetectWake(uint32_t now) {
     } else if (tlsNrBusIdleLatched) {
       tlsNrBusIdleLatched = false;
       rearm = true;
-      if (!why) why = "bus wake";
+      why = "bus wake";
     }
   }
 
@@ -250,12 +285,31 @@ static void tlsNrTick() {
   // 唤醒判定在门控之外执行：用户关掉开关时也要跟上 epoch / 唤醒计数，
   // 否则下次开启会被当成一次「epoch 变化」而误开窗。
   tlsNrDetectWake(now);
-  if (!active) return;
+  if (!active) {
+    // 功能关闭时不保留抑制状态：下次打开按「上电」处理，开一个新窗口。
+    tlsNrSuppressed = false;
+    tlsNrWasActive = false;
+    return;
+  }
+  if (!tlsNrWasActive) {
+    // 刚从关闭切到开启：等同一次上电，开一个新的 60 s 窗口。
+    tlsNrWasActive = true;
+    tlsNrArmWindow("feature enabled", now);
+  }
   if (!twaiReady || canTxAdministrativeHold || canUsbPassive()) return;
 
-  if (tlsNrArmedMs == 0) tlsNrArmedMs = now ? now : 1u;
+  // 首次上电：开第一个 60 s 窗口（文档的「每次上电补发」主场景）。
+  // 这一步同时清掉抑制标志 —— 上电时 CAN 子系统尚未做过任何恢复。
+  if (tlsNrArmedMs == 0) {
+    tlsNrArmedMs = now ? now : 1u;
+    tlsNrSuppressed = false;
+  }
+  // CAN 子系统刚整体恢复过：总线状态未知，本窗口不注入。
+  if (tlsNrSuppressed) return;
   if ((uint32_t)(now - tlsNrArmedMs) > TLS_NR_WINDOW_MS) return;
   if (tlsNrBurst >= TLS_NR_MAX_FRAMES) return;
+  // 本次上电的绝对上限：任何一次开窗都不能绕过它。
+  if (tlsNrTotalFrames >= TLS_NR_MAX_TOTAL_FRAMES) return;
   if (!tlsNrFrameValid) { tlsNrReplaySkip++; return; }
 
   // 车自己在发 0x331 就让位：读改重发那条路已覆盖，不与真帧抢总线。
@@ -308,6 +362,7 @@ static void tlsNrTick() {
   }
   tlsNrLastReplayMs = now ? now : 1u;
   tlsNrBurst++;
+  tlsNrTotalFrames++;
   if (err == ESP_OK) {
     tlsNrReplayOk++;
     if (tlsNrFirstReplayMs == 0) tlsNrFirstReplayMs = tlsNrLastReplayMs;
@@ -335,6 +390,11 @@ static String tlsNrStatusJson() {
   j += ",\"firstReplayMs\":"; j += String((unsigned long)tlsNrFirstReplayMs);
   j += ",\"txMask\":"; j += String((unsigned)TLS_NR_TX_MASK);
   j += ",\"burst\":"; j += String((unsigned)tlsNrBurst);
+  j += ",\"totalFrames\":"; j += String((unsigned long)tlsNrTotalFrames);
+  j += ",\"maxTotalFrames\":"; j += String((unsigned)TLS_NR_MAX_TOTAL_FRAMES);
+  j += ",\"maxWindowFrames\":"; j += String((unsigned)TLS_NR_MAX_FRAMES);
+  j += ",\"suppressed\":"; j += tlsNrSuppressed ? "true" : "false";
+  j += ",\"internalRecoveries\":"; j += String((unsigned long)tlsNrInternalRecoveries);
   j += ",\"wakeRearms\":"; j += String((unsigned long)tlsNrWakeRearms);
   j += ",\"wakeRearmCount\":"; j += String((unsigned long)tlsNrWakeRearmCount);
   j += ",\"busIdleLatched\":"; j += tlsNrBusIdleLatched ? "true" : "false";

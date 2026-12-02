@@ -5239,6 +5239,21 @@ static bool featureBoolPersist(const char *key, bool enabled) {
     return saved;
 }
 
+// 单 CAN 模式开关。生效需要整机重启：CAN A 的采集任务是否存在、
+// 监督器是否进入冷启动重试，都在上电时决定。调用方负责重启。
+static bool canAAbsentApply(bool absent) {
+  if (!canTxBarrierMutex ||
+      xSemaphoreTake(canTxBarrierMutex, portMAX_DELAY) != pdTRUE) return false;
+  const bool saved = featureBoolPersist("canAAbsent", absent);
+  if (saved) {
+    canAAbsent = absent;
+    T2CAN_SERIAL_PRINTF("[CAN A] single-CAN mode persisted: absent=%d (reboot required)\n",
+                        absent ? 1 : 0);
+  }
+  xSemaphoreGive(canTxBarrierMutex);
+  return saved;
+}
+
 static bool driverMonitoringControlApply(bool enabled) {
     if (!canTxBarrierMutex ||
         xSemaphoreTake(canTxBarrierMutex, portMAX_DELAY) != pdTRUE) return false;
@@ -5300,9 +5315,13 @@ static void featureCfgLoad() {
     const bool persistedTsl9Periodic = found ? bytes[11] != 0u : prefs.getBool("tsl9RsEn", false);
     const uint16_t persistedTsl9Interval = found ? featureNvsU16(bytes + 12u) : prefs.getUShort(
         "tsl9RsInt", AP_RIGHT_SCROLL_DEFAULT_INTERVAL_S_PURE);
+    // 单 CAN 模式：CAN A 物理缺席。键缺失时默认开启 —— 本固件包就是单 CAN 专用包。
+    // 改接线到 Party 之后，在面板上关掉这个开关即可恢复 CAN A。
+    const bool persistedCanAAbsent = prefs.getBool("canAAbsent", true);
     featureCfgReadOk = prefs.ok();
     prefs.end();
     if (!featureCfgReadOk) return;
+    canAAbsent = persistedCanAAbsent;
     bannedCar = storedBanned;
     portENTER_CRITICAL(&fsdLabMux);
     fsdLabSignals[0].enabled = storedFsdVisual <= 3u && (storedFsdVisual & 1u);
