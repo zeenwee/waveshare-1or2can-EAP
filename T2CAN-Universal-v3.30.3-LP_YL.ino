@@ -1,4 +1,4 @@
-// T2CAN Universal v3.30.3-ws2ch.11 - Model 3/Y / Model YL firmware
+// T2CAN Universal v3.30.3-ws2ch.12 - Model 3/Y / Model YL firmware
 // Dual-board build: the same source produces the Waveshare ESP32-S3-CAN-2CH
 // (dual CAN) and the Waveshare ESP32-S3-RS485-CAN (single-bus Party) image.
 
@@ -72,7 +72,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.30.3-ws2ch.11"
+#define FW_VERSION "v3.30.3-ws2ch.12"
 
 #include "continuous_ap_fsm_pure.h"
 #include "ota_rollback.h"

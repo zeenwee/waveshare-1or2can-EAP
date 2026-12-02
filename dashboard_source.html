@@ -2554,7 +2554,14 @@ setInterval(()=>{if(universalBootReady){pollTick(false);renderHeartbeatSnapshot(
     q('topologyChoiceBodyChassis')?.classList.toggle('tuUiHidden',partyOnly);
     q('topologyChoicePartyChassis')?.classList.toggle('tuUiHidden',partyOnly);
     q('topologyChoicePartyOnly')?.classList.toggle('tuUiHidden',!partyOnly);
-    choices.forEach(b=>{if(b.dataset.vehicle==='MODEL_YL'||b.dataset.vehicle==='MODEL_S_2017')b.classList.toggle('tuUiHidden',partyOnly);});
+    choices.forEach(b=>{
+      const fixedLayout=b.dataset.vehicle==='MODEL_YL'||b.dataset.vehicle==='MODEL_S_2017';
+      b.classList.toggle('tuUiHidden',partyOnly&&fixedLayout);
+      const meta=b.querySelector('.vehicleChoiceMeta');
+      if(meta&&!fixedLayout)meta.innerHTML=partyOnly
+        ?'Choose CAN connection next<br/>Party CAN only'
+        :'Choose CAN connection next<br/>Body + Chassis or Party + Chassis';
+    });
     q('singleCanCard')?.classList.toggle('tuUiHidden',partyOnly);
   }
   function applyProfile(s){
@@ -2665,6 +2672,10 @@ q('canAAbsentToggle').onchange=e=>{const want=e.target.checked?'1':'0';post('/ap
       return;
     }finally{profileReadBusy=false;q('retryProfileStatusBtn').disabled=false}
     profileStatus=s;profileStatusReady=true;profileSaveUncertain=false;
+    // Board capability gate must also apply on the first-boot setup sheet:
+    // the setup branch below returns early, so applyProfile() never runs
+    // there and the gate would never be applied there.
+    applyBoardCapabilities(s);
     if(s.setupMode||s.nvsError){
       universalBootReady=false;enterSetup(false,true);
       if(s.migrationNotice)openModal('migrationNoticeModal');return;

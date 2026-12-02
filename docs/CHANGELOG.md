@@ -1,6 +1,6 @@
 # 变更记录
 
-## v3.30.3-ws2ch.11（双板三路 CAN）
+## v3.30.3-ws2ch.12（双板三路 CAN）
 
 这一版把「物理控制器 ↔ 逻辑总线」从硬编码改成**拓扑表 + 板级能力集**，
 并新增第二块板的固件形态（PARTY_ONLY）。
@@ -20,6 +20,26 @@
 
 回归：基线树 204 项 / 46 通过 / 158 失败 → 改动树 **205 / 47 / 158**，
 **零新增失败**（基线那 158 项是本机无 C++ 编译器导致的环境性失败）。
+
+### 3. 首次开机设置页没有应用板型门控（真实缺陷，由预览截图发现）
+
+`boot()` 取到 profile 状态后，setup 分支会 **提前 return**，`applyProfile()` 因此从不执行，
+而板型门控 `applyBoardCapabilities()` 是挂在 `applyProfile()` 里的。
+
+后果：板 2（只有 TWAI）首次开机时，设置向导会列出本板跑不了的 **Model Y L / Model S/X**，
+并同时给出 **Body + Chassis** 与 **Party + Chassis** 两个非法拓扑；后端会以
+"拓扑与本板能力集不匹配" 拒绝保存，用户只看到一个没头没尾的保存失败。
+
+修复：`boot()` 里在 setup 分支之前先调用一次 `applyBoardCapabilities(s)`。
+中英文面板同步。
+
+### 4. 车型卡片的提示文案没跟着板型走
+
+车型卡片上的 "Choose CAN connection next / Body + Chassis or Party + Chassis" 是写死在
+HTML 里的。板 2 上唯一合法的拓扑是 Party only，文案必须跟着变，否则会直接误导接线。
+
+修复：板型门控同时改写标准车型的提示文案（板 2 → "Party CAN only"）。
+中英文面板同步。
 
 ## v3.30.3-ws2ch.10
 

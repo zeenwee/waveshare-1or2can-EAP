@@ -29,6 +29,39 @@ firmware version.
 
 ---
 
+## Screen previews
+
+These are the **actual dashboard pages rendered by this firmware** (generated from the production
+dashboard source plus an offline API shim, so they cannot drift from the firmware).
+
+**Board 2 (ESP32-S3-RS485-CAN), first boot** — the dashboard sees that this board has no CAN A,
+so it offers exactly one legal topology, "Party CAN only", and hides Model Y L / Model S/X, which
+that board cannot run:
+
+![Board 2 first-boot setup](docs/images/preview-dual-party-only-setup.png)
+
+The same board in Chinese:
+
+![Board 2 first-boot setup (Chinese)](docs/images/preview-dual-party-only-setup-zh.png)
+
+**Board 1 (ESP32-S3-CAN-2CH), first boot** — two CAN channels, two topologies to choose from:
+
+![Board 1 first-boot setup](docs/images/preview-dual-body-chassis-setup.png)
+
+**The running console (desktop)** — CAN A absent, CAN B carrying Party:
+
+![Running console](docs/images/preview-dual-dashboard.png)
+
+**Board 2's feature list** — only torque NAG is available; Advanced EAP and EU Unlock are not:
+
+![Board 2 feature list](docs/images/preview-dual-settings.png)
+
+> To regenerate: `python tools/build_demo_preview.py <out.html> --lang en|zh --step vehicle|topology|turn`,
+> then screenshot with a headless browser. The preview driver script only exists in the generated
+> HTML and never reaches the firmware.
+
+---
+
 ## Why this split
 
 The X179 bus assignment is fixed, but there are only two CAN channels:

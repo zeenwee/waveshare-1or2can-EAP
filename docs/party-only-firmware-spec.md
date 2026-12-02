@@ -276,7 +276,7 @@ static inline void canTxMarkFreshForRole(VehicleBusRole role) {
 
 > **两板固件必须同版本同逻辑**，否则角色表会漂移。所以板 1 也要刷新包 A —— 不能让板 1 停在旧的单 CAN 包上。
 >
-> FW_VERSION 建议：`v3.30.3-ws2ch.11`（两包同号，靠面板上的板型/拓扑标识区分），或 `.11-partyonly` / `.11-dualcan` 分开标记（更直观，但两板版本号不同）。
+> FW_VERSION 建议：`v3.30.3-ws2ch.12`（两包同号，靠面板上的板型/拓扑标识区分），或 `.11-partyonly` / `.11-dualcan` 分开标记（更直观，但两板版本号不同）。
 
 ---
 

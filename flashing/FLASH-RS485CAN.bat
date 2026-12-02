@@ -18,7 +18,7 @@ set PORT=%1
 if "%PORT%"=="" set PORT=COM3
 
 set HERE=%~dp0
-set FW=%HERE%firmware\T2CAN-v3.30.3-ws2ch.11-wsrs485-zh.app.bin
+set FW=%HERE%firmware\T2CAN-v3.30.3-ws2ch.12-wsrs485-zh.app.bin
 set BACKUP=%HERE%backup-%PORT%
 set ESPTOOL=
 if exist "%HERE%tools\esptool.exe" set ESPTOOL=%HERE%tools\esptool.exe

@@ -2561,7 +2561,14 @@ setInterval(()=>{if(universalBootReady){pollTick(false);renderHeartbeatSnapshot(
     q('topologyChoiceBodyChassis')?.classList.toggle('tuUiHidden',partyOnly);
     q('topologyChoicePartyChassis')?.classList.toggle('tuUiHidden',partyOnly);
     q('topologyChoicePartyOnly')?.classList.toggle('tuUiHidden',!partyOnly);
-    choices.forEach(b=>{if(b.dataset.vehicle==='MODEL_YL'||b.dataset.vehicle==='MODEL_S_2017')b.classList.toggle('tuUiHidden',partyOnly);});
+    choices.forEach(b=>{
+      const fixedLayout=b.dataset.vehicle==='MODEL_YL'||b.dataset.vehicle==='MODEL_S_2017';
+      b.classList.toggle('tuUiHidden',partyOnly&&fixedLayout);
+      const meta=b.querySelector('.vehicleChoiceMeta');
+      if(meta&&!fixedLayout)meta.innerHTML=partyOnly
+        ?'下一步选择 CAN 连接方式<br/>仅 PARTY'
+        :'下一步选择 CAN 连接方式<br/>车身 + 底盘或 PARTY + 底盘';
+    });
     q('singleCanCard')?.classList.toggle('tuUiHidden',partyOnly);
   }
   function applyProfile(s){
@@ -2672,6 +2679,9 @@ q('canAAbsentToggle').onchange=e=>{const want=e.target.checked?'1':'0';post('/ap
       return;
     }finally{profileReadBusy=false;q('retryProfileStatusBtn').disabled=false}
     profileStatus=s;profileStatusReady=true;profileSaveUncertain=false;
+    // 板型能力门控在首次开机的设置页同样必须生效：下面的 setup 分支会提前
+    // return，applyProfile() 在那里根本不会执行，门控也就不会生效。
+    applyBoardCapabilities(s);
     if(s.setupMode||s.nvsError){
       universalBootReady=false;enterSetup(false,true);
       if(s.migrationNotice)openModal('migrationNoticeModal');return;

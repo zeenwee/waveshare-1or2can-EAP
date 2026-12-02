@@ -5,25 +5,32 @@
   // setup sheet in this exact state, so the demo must too.
   const setupMode=!([1,2,3,4,5,6].includes(requestedModel));
   const model=setupMode?1:requestedModel;
-  const topology=[1,6].includes(model)?1:Number(query.get('previewTopology'))===3?3:2;
+  const requestedTopology=Number(query.get('previewTopology'));
+  const topology=[1,6].includes(model)?1:([3,4].includes(requestedTopology)?requestedTopology:2);
+  // A board without an MCP2515 owns a single TWAI and can only run the
+  // single-bus Party topology. This is a board property, not a vehicle one,
+  // so it is requested explicitly and then forces topology 4.
+  const partyOnlyBoard=query.get('previewPartyOnlyBoard')==='1'||topology===4;
   const turn=topology===3?0:model===4&&Number(query.get('previewTurn'))!==1?2:1;
   // No AP state selector: the firmware has no such control, so the demo does
   // not fake one. The offline preview always starts with AP off.
   let ap='OFF';
 let demoNapt=true;
   let dasState={OFF:0,AUTOSTEER:3,NOA:5}[ap],apActive=ap!=='OFF',noaActive=ap==='NOA';
-  const topologyName={1:'Party + VH',2:'Body + Chassis',3:'Party + Chassis'}[topology];
-  const canA=topology===2?'BODY':'PARTY',canB=topology===1?'VH':'CHASSIS';
-  const nagTorqueSupported=topology!==2,nagTsl9Supported=topology!==3,nagSupported=nagTorqueSupported||nagTsl9Supported,advancedEapSupported=topology!==3,pedalMapSupported=topology!==3;
-  window.__t2PreviewState={model,topology,turn,ap};
+  const topologyName={1:'Party + VH',2:'Body + Chassis',3:'Party + Chassis',4:'PARTY ONLY'}[topology];
+  const canA=topology===4?'ABSENT':topology===2?'BODY':'PARTY',canB=topology===1?'VH':topology===4?'PARTY':'CHASSIS';
+  // Party-only carries the Party wire on CAN B: torque NAG works, everything
+  // that needs Body CAN or a Chassis-like CAN B does not.
+  const nagTorqueSupported=topology!==2,nagTsl9Supported=topology!==3&&topology!==4,nagSupported=nagTorqueSupported||nagTsl9Supported,advancedEapSupported=topology!==3&&topology!==4,pedalMapSupported=topology!==3&&topology!==4;
+  window.__t2PreviewState={model,topology,turn,ap,partyOnlyBoard};
   const driverMonitoring={enabled:true,supported:true,active:apActive};
   const visionControl={requestDisabled:false,bus:0,supported:true,bodySupported:model!==1&&topology===2,busSupported:true,busSelectorVisible:model!==1,labEnabled:true,apActive,apFresh:true,stockValid:true,stockBit:1,rxAgeMs:24,rxCount:1240,gateOpen:false,txOk:0,txFail:0,state:'OFF'};
   const country={countrySupported:true,countryMode:0,mapMode:0,countryGateOpen:false};
   const nag={enabled:false,ignoreApState:false,method:nagTorqueSupported?0:1,tsl9Sequence:0,pauseAtZeroSpeed:false,mode:7,humanVariant:1,hoRatePct:50,burstMs:300,pauseMs:2000,targetId:0x488,apStateId:0x399,steeringId:0x370,torque:[]};
     const nagStats={torque:0.03,ho:0,injNm:apActive?-0.22:0,injHo:apActive?1:0,rx:90222,txOk:89687,txFail:0,lastTxAgeMs:apActive?15:13900,maxTxGapMs:40,apActive,canAState:0,dasStateValid:true,dasState,dasAgeMs:15,sessionTxOk:18697,lastSkip:'NONE',lastSkipAgeMs:999999,skipDisabled:0,skipBootDelay:0,skipWarmup:0,skipSelfFrame:0,skipHandsOn:0,skipApInvalid:0,skipApInactive:0,skipDecision:0,skipStopped:0,skipSpeedStale:0,skipApAborting:1,skipDriverTorque:2,blockFreshMask:0,blockEpoch:0,blockMutex:0,blockMcpNotReady:0,sendError:0,lastTxBlock:'NONE',lastTxBlockAgeMs:999999,vehicleSpeedValid:true,vehicleSpeedKph:71.2,vehicleSpeedFresh:true,stoppedGate:false,stopCarrierActive:false,humanPhase:apActive?'PEAK':'WAIT',humanMotion:'DRIVING',humanEventType:'HUMAN',humanEventCount:31,humanDirection:-1,humanOutputNm:apActive?-0.22:0,humanCarrier:false,humanSessionAgeMs:18500};
-  const scroll={supported:true,routeName:topology===2?'BODY':canB,enabled:false,nagTsl9Selected:nag.enabled&&nag.method===1,sequenceName:nag.enabled&&nag.method===1?'V8.2 +1 / 0 / -1 / 0':'UP / DOWN',intervalSeconds:30,visualRepeatSeconds:2,visualWarningActive:false,visualWarningEpoch:0,warningRemainingMs:0,mux1Rx:1240,physicalDeferrals:0,txUpOk:0,txDownOk:0,txFail:0,lastTxAgeMs:999999,lastTxValue:0};
-  const profile={setupMode,migrationNotice:false,profile:model,topology,turn,topologyName,canA,canB,nagSupported,nagTorqueSupported,nagTsl9Supported,advancedEapSupported,euUnlockSupported:true,pedalMapSupported,apDriveProfileSupported:pedalMapSupported};
-  const features={lab:true,s3xy:true,doorCancel:false,bannedSupported:![1,6].includes(model),banned:false,tlsscRestoreSupported:true,tlsscRestore:false,pedalMapSupported,apDriveProfileSupported:pedalMapSupported,apDriveProfile:false,apDriveProfileRegenRaw:10};
+  const scroll={supported:topology!==4,routeName:topology===2?'BODY':canB,enabled:false,nagTsl9Selected:nag.enabled&&nag.method===1,sequenceName:nag.enabled&&nag.method===1?'V8.2 +1 / 0 / -1 / 0':'UP / DOWN',intervalSeconds:30,visualRepeatSeconds:2,visualWarningActive:false,visualWarningEpoch:0,warningRemainingMs:0,mux1Rx:1240,physicalDeferrals:0,txUpOk:0,txDownOk:0,txFail:0,lastTxAgeMs:999999,lastTxValue:0};
+  const profile={setupMode,migrationNotice:false,profile:model,topology,turn,topologyName,canA,canB,nagSupported,nagTorqueSupported,nagTsl9Supported,advancedEapSupported,euUnlockSupported:topology!==4,pedalMapSupported,apDriveProfileSupported:pedalMapSupported,partyOnlyBoard,singleCanToggleAvailable:!partyOnlyBoard};
+  const features={lab:true,s3xy:true,doorCancel:false,bannedSupported:![1,6].includes(model)&&topology!==4,banned:false,tlsscRestoreSupported:topology!==4,tlsscRestore:false,pedalMapSupported,apDriveProfileSupported:pedalMapSupported,apDriveProfile:false,apDriveProfileRegenRaw:10,singleCanToggleAvailable:!partyOnlyBoard};
   const s3xy={bluetoothEnabled:true,bleInitialized:true,autoEnabled:true,pairedCount:2,connectedCount:2,maxDevices:3,devices:[{id:1,name:'Driver Button',address:'AA:BB:CC:DD:EE:FF',state:'READY',connected:true,secure:true,subscribed:true,autoConnect:true,rssi:-48,notifyCount:27,singleAction:'left_blinker',doubleAction:'right_blinker',longAction:'noa_cancel'}],ulcTxOk:0,ulcTxFail:0,ulcAccepted:0,ulcBlocked:0,ulcLastDir:0};
   const r79={fixedPolicy:true,txState:apActive?'ACTIVE':'SUSPENDED',txReason:apActive?'AP engaged':'AP OFF',gearName:'D',dasStateValid:true,dasState,txOk:42118,txFail:0,lastTxValid:true,lastTxAgeMs:apActive?12:13900,transport:'CAN B · '+canB,periodic:'20 Hz',smartMode:1,bit18Mode:1,bit18ModeName:'FORCE 0',runtimeState:apActive?'ACTIVE':'SUSPENDED',stockTemplateValid:true,stockMux1Rx:90222,fastAttempts:42118,fastTxOk:42118,fastTxFail:0,periodicTxOk:48069,periodicTxFail:0,quietArm:12,quietFire:12,quietGuardSkip:0};
   const homeFast={nag:{torque:.03,apActive,canAState:0},blink:{dasState,dasStateValid:true,displayState:dasState,displayStateValid:true,canReinitializing:false,enabled:true,noaSessionStateName:noaActive?'READY':'INACTIVE'},summon:{canState:1,canStateName:'RUNNING'},cantraffic:{mcpTrafficSeen:true,mcpTrafficOnline:true,mcpTrafficAgeMs:18,twaiTrafficSeen:true,twaiTrafficOnline:true,twaiTrafficAgeMs:22},r79};
@@ -46,7 +53,7 @@ let demoNapt=true;
   features.preheatSupported=preheatSupported;features.preheat=false;profile.preheatSupported=preheatSupported;
   const preheatRefresh=()=>{preheat.active=preheat.enabled&&preheatSupported;preheat.heatingActive=preheat.active;preheat.blockedReason=preheat.enabled?'NONE':'DISABLED';preheat.statorHeatFrontKw=preheat.active?3.6:0;preheat.statorHeatRearKw=preheat.active?3.6:0;preheat.statorHeatKw=preheat.active?7.2:0;preheat.ptHpPowerW=preheat.active?7200:0;preheat.lastTxRaw=preheat.active?'AB 50 C8 13 FF 03 8E 14':'';};
   const isa={enabled:false,supported:true,active:false};
-  const continuous={enabled:false,method:model===3||model===5?1:2,supported:![1,6].includes(model),effectiveEnabled:false,state:'DISABLED',supportReason:'Simulated vehicle capabilities',blockedReason:'NONE',attempts:0,txOk:0,txFail:0};
+  const continuous={enabled:false,method:model===3||model===5?1:2,supported:![1,6].includes(model)&&topology!==4,effectiveEnabled:false,state:'DISABLED',supportReason:'Simulated vehicle capabilities',blockedReason:'NONE',attempts:0,txOk:0,txFail:0};
   const fsd={ok:true,supported:![1,6].includes(model)&&[2,3].includes(topology),labEnabled:true,enableEcho:false,enableValue:1,enableOriginal:0,enableAgeMs:25,enableRx:1240,enableTxOk:0,enableTxFail:0,profileEcho:false,profileValue:1,profileOriginal:1,profileAgeMs:25,profileRx:1200,profileTxOk:0,profileTxFail:0,pauseOnAp:false,apBlocked:false};
   const ulc={ok:true,alcMode:0,lab3f8AlcMode:0,autoLaneChangeEnabled:false,uiAutoLaneChangeEnabled:false,uiAutoLaneChangeBus:0,ulcNoConfirmEnabled:false,ulcNoConfirmTiming:0,ulcOffHighwayMode:255,ulcBlindMode:255,gateOpen:false,txOk:0,txFail:0};
   const summon={ok:true,tlssc:false,tlsscHighwayGateEnabled:false,tlsscBlockInNoa:false,tlsscInjectedActive:false,sessionActive:false,canState:1,canStateName:'RUNNING',gearState:1,gearRaw:1,gearName:'P',txOk:0,txFail:0,rx280:200,rx921:1000,rx1016:300,apActive};
@@ -80,7 +87,7 @@ let demoNapt=true;
     }
     if(path==='/api/features/lab')return new Response(JSON.stringify({ok:false,error:'Not found'}),{status:404});
     if(path==='/api/profile/select'){
-      const url=new URL(location.href);url.searchParams.set('previewModel',params.get('profile'));url.searchParams.set('previewTopology',params.get('topology'));url.searchParams.set('previewTurn',params.get('turn'));setTimeout(()=>location.assign(url.href),200);return send({ok:true,rebooting:true});
+      const url=new URL(location.href);url.searchParams.set('previewModel',params.get('profile'));url.searchParams.set('previewTopology',params.get('topology'));url.searchParams.set('previewTurn',params.get('turn'));if(partyOnlyBoard)url.searchParams.set('previewPartyOnlyBoard','1');setTimeout(()=>location.assign(url.href),200);return send({ok:true,rebooting:true});
     }
     if(path.startsWith('/api/features/')&&path!=='/api/features/status'){
       const key={'s3xy':'s3xy','banned':'banned','door-cancel':'doorCancel','ap-drive-profile':'apDriveProfile','tlssc-restore':'tlsscRestore'}[path.split('/').pop()];
@@ -92,7 +99,7 @@ let demoNapt=true;
     if(path==='/api/isa-suppression/config'){if(params.has('enabled'))isa.enabled=params.get('enabled')==='1';return send(isa);}
     if(path==='/api/continuous-ap/config'){update(continuous);if(params.has('enabled'))continuous.enabled=params.get('enabled')==='1';continuous.effectiveEnabled=continuous.enabled&&continuous.supported;continuous.state=continuous.effectiveEnabled?'WAITING':'DISABLED';return send(continuous);}
     if(path.startsWith('/api/lab/fsd/')){if(path.endsWith('/update')){const key=params.get('field');if(key==='pauseOnAp')fsd.pauseOnAp=params.get('enabled')==='1';else{fsd[key+'Echo']=params.get('enabled')==='1';fsd[key+'Value']=Number(params.get('value'));}}fsd.apBlocked=fsd.pauseOnAp&&apActive;return send(fsd);}
-    if(path.startsWith('/api/lab/service-mode/')){const supported=topology!==3,bus=topology===1?'CAN B':'CAN A';return send({ok:true,supported,available:supported&&features.lab,bus});}
+    if(path.startsWith('/api/lab/service-mode/')){const supported=topology!==3&&topology!==4,bus=topology===1?'CAN B':'CAN A';return send({ok:true,supported,available:supported&&features.lab,bus});}
     if(path.startsWith('/api/r79/ap-control/')){update(r79ap);for(const key of ['enabled','allowManualDriving'])if(params.has(key))r79ap[key]=params.get(key)==='1';return send(r79ap);}
     if(path.startsWith('/api/ulc/')||path.startsWith('/api/lab/auto-lane-change/')){update(ulc);if(params.has('enabled'))ulc.uiAutoLaneChangeEnabled=params.get('enabled')==='1';if(params.has('confirm'))ulc.ulcNoConfirmEnabled=params.get('confirm')==='1';return send(ulc);}
     if(path==='/api/summon/stats')return send(summon);if(path==='/api/summon/tlssc-enable'){summon.tlssc=true;homeSlow.summon.tlssc=true;return send(summon);}if(path==='/api/summon/tlssc-disable'){summon.tlssc=false;homeSlow.summon.tlssc=false;return send(summon);}if(path==='/api/summon/tlssc-highway-gate'){summon.tlsscHighwayGateEnabled=params.get('enabled')==='1';return send(summon);}if(path==='/api/summon/tlssc-noa-block'){summon.tlsscBlockInNoa=params.get('enabled')==='1';return send(summon);}

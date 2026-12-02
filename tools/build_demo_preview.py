@@ -16,6 +16,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
     parser.add_argument("--lang", choices=("en", "zh"), default="en")
+    parser.add_argument(
+        "--step",
+        choices=("vehicle", "topology", "turn"),
+        default="vehicle",
+        help="which setup-wizard step the preview should land on",
+    )
     args = parser.parse_args()
 
     src = (ROOT / "dashboard_source.html" if args.lang == "en"
@@ -41,9 +47,30 @@ def main() -> None:
         '<script id="v38-production-preview-api">\n' + mock + "</script>\n</head>",
         1,
     )
+    # A headless screenshot cannot click, so the preview drives the setup
+    # wizard itself. This is preview-only tooling: the injected script is not
+    # part of the shipped firmware.
+    driver = """<script id="t2can-preview-driver">
+(()=>{
+  const q=new URLSearchParams(location.search);
+  const step=q.get('previewStep');
+  if(step&&step!=='vehicle'){
+    const pick=(sel,ms)=>setTimeout(()=>{const el=document.querySelector(sel);if(el)el.click();},ms);
+    if(step==='topology')pick('.vehicleChoice[data-vehicle="MODEL_3_HIGHLAND"]',700);
+    if(step==='turn'){
+      pick('.vehicleChoice[data-vehicle="MODEL_3_HIGHLAND"]',700);
+      pick('.topologyChoice[data-topology="PARTY_ONLY"]',1400);
+    }
+  }
+  const page=q.get('previewPage');
+  if(page)setTimeout(()=>{const nav=document.querySelector('.navbtn[data-page="'+page+'"]');if(nav)nav.click();},900);
+})();
+</script>
+"""
+    html = html.replace("</head>", driver + "</head>", 1)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(html, encoding="utf-8")
-    print(f"preview={args.output} bytes={args.output.stat().st_size}")
+    print(f"preview={args.output} bytes={args.output.stat().st_size} step={args.step}")
 
 
 if __name__ == "__main__":

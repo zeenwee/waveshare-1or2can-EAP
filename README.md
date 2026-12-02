@@ -25,6 +25,36 @@
 
 ---
 
+## 页面预览
+
+下面是本仓库固件**实际渲染出来的面板页面**（用生产面板源码 + 离线模拟 API 生成，不会与固件漂移）。
+
+**板 2（ESP32-S3-RS485-CAN）首次开机** —— 面板识别出「本板没有 CAN A」，
+因此只提供唯一合法的拓扑选项「Party CAN only」，并隐藏本板跑不了的 Model Y L / Model S/X：
+
+![板 2 首次开机设置页](docs/images/preview-dual-party-only-setup.png)
+
+同一块板的中文界面：
+
+![板 2 首次开机设置页（中文）](docs/images/preview-dual-party-only-setup-zh.png)
+
+**板 1（ESP32-S3-CAN-2CH）首次开机** —— 两个 CAN 通道，两种拓扑可选：
+
+![板 1 首次开机设置页](docs/images/preview-dual-body-chassis-setup.png)
+
+**运行界面（桌面版）** —— CAN A 缺席、CAN B 承载 Party：
+
+![运行界面](docs/images/preview-dual-dashboard.png)
+
+**板 2 的功能面板** —— 只有扭矩 NAG 可用，Advanced EAP / EU Unlock 全部不可用：
+
+![板 2 功能面板](docs/images/preview-dual-settings.png)
+
+> 重新生成：`python tools/build_demo_preview.py <out.html> --lang en|zh --step vehicle|topology|turn`，
+> 再用无头浏览器截图。预览驱动脚本只存在于生成的 HTML 里，不会进固件。
+
+---
+
 ## 为什么这样分
 
 X179 的三对总线分工是固定的，而 CAN 通道只有两个：
