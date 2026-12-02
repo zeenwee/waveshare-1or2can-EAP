@@ -6,6 +6,8 @@ param(
     [string]$OutputRoot = '',
     [ValidateSet('ws2ch', 'rs485can')]
     [string]$Board = 'ws2ch',
+    [ValidateSet('en', 'zh-CN', 'all')]
+    [string]$Language = 'all',
     [switch]$DryRun,
     [switch]$PrepareOnly
 )
@@ -103,7 +105,9 @@ print(staged)
 Write-Host "Project: $sketch"
 Write-Host "Board:  $boardLabel"
 Write-Host "FQBN:   $fqbn"
-foreach ($language in @('en', 'zh-CN')) {
+$languages = if ($Language -eq 'all') { @('en', 'zh-CN') } else { @($Language) }
+Write-Host "Langs:  $($languages -join ', ')"
+foreach ($language in $languages) {
     $destination = Join-Path $runRoot $language
     $buildPath = Join-Path $destination 'build'
     $artifacts = Join-Path $destination 'firmware'
@@ -159,6 +163,6 @@ foreach ($language in @('en', 'zh-CN')) {
 }
 if ($failed.Count -gt 0) { Write-Host ('Failed: ' + ($failed -join ', ')) -ForegroundColor Red; exit 1 }
 if ($DryRun) { Write-Host "`nDry run complete. No files changed and no compilation started." }
-elseif ($PrepareOnly) { Write-Host "`nBoth language sketches prepared without compiling: $runRoot" }
+elseif ($PrepareOnly) { Write-Host "`nPrepared sketches without compiling: $runRoot" }
 else { Write-Host "`nBoth variants compiled. Final binaries: $finalBuild. Logs and work files: $runRoot" }
 exit 0

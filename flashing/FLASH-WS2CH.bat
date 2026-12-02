@@ -65,7 +65,7 @@ echo   面板: 设置 - 接线 - 拓扑，选 "Body + Chassis"（或 "Party + Ch
 echo         刷完固件后"单 CAN 模式"开关可关（需要重启），即恢复双 CAN。
 echo.
 echo   回退:
-echo     firmware\ROLLBACK-singlcan-v3.30.3-ws2ch.12-en.app.bin  (上一版单 CAN 包)
+echo     firmware\ROLLBACK-singlcan-v3.30.3-ws2ch.11-en.app.bin  (上一版单 CAN 包)
 echo     firmware\ROLLBACK-original-v3.30.3.app.bin                (原始官方固件)
 echo.
 pause

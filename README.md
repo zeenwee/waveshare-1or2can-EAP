@@ -136,6 +136,36 @@ X179 的三对总线分工是固定的，而 CAN 通道只有两个：
 
 ---
 
+## 下载
+
+固件包在 GitHub Release 上（**pre-release**，未实车验证）：
+
+<https://github.com/zeenwee/waveshare-2plus1can-EAP/releases/tag/v3.30.3-ws2ch.12>
+
+| 资产 | 说明 |
+|---|---|
+| `T2CAN-3CAN-DualBoard-package.zip` | 完整固件包：两块板 × 中英文 `app.bin` + `FULLFLASH` 整片镜像、板 1 的引导/分区、刷机脚本、分区表校验器、`manifest.json`、`SHA256SUMS.txt`、接线与功能说明 |
+| `manifest.json` | 每份固件的 sha256 与字节数 |
+
+仓库 [`dist/`](dist/) 目录是固件存档：`.6`–`.10` 是上游单板的历史版本（与上游 release 同名同内容），
+**双板线从 `.12` 开始**。`.11` 号段归上游（上游的 `.11` 是一条 pre-release），
+本仓库不提供同名文件——避免出现「同名不同内容」的二进制。
+
+> ### ⚠️ 不要用设备上的「Check for updates / Install update」升级双板固件
+>
+> 那个按钮读的是**上游单板仓库** `HalfBilt/t2can-waveshare-2ch` 的 release feed
+> （`update_check.h` 里的 `T2CAN_FW_REPO` 是编译期写死的，`#ifndef` 保护，可由编译参数覆盖）。
+>
+> - **实测**：上游当前 `releases/latest` 是 `v3.30.3-ws2ch.10`，比本固件的 `v3.30.3-ws2ch.12` 旧，
+>   所以现在点它不会弹更新。每日自动检查（默认关闭）只查询、**从不自动安装**。
+> - **推断**：上游一旦发布 `.13` 以上的稳定版，这个按钮就会把**单 CAN 固件**推给双板设备，
+>   手动点一下「Install update」就会装上去，丢掉 PARTY_ONLY 拓扑与板型门控。
+>
+> 双板升级请用网页里的 **Upload an Arduino application .bin**，或包内的 `FLASH-*.bat`。
+> 想让更新器指向本仓库，在编译参数里定义 `T2CAN_FW_REPO="zeenwee/waveshare-2plus1can-EAP"` 即可。
+
+---
+
 ## 刷机
 
 ```
@@ -174,6 +204,11 @@ flashing\FLASH-RS485CAN.bat COM3    # 板 2（自带分区表读取与校验闸�
 ```
 
 脚本会依次编译英文与中文界面，把最终产物写进 `Final-Build/`。
+只改了一侧界面时可以用 `-Language zh-CN`（或 `en`）只编那一侧，产物文件名不变：
+
+```powershell
+.\Compile-T2CAN-Variants.ps1 -ProjectPath . -Board rs485can -Language zh-CN
+```
 
 ### 测试
 

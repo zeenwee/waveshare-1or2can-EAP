@@ -11,6 +11,17 @@
   跑不了的 Model Y L / Model S/X 和两个非法拓扑选项
 - 修复：车型卡片的提示文案在板 2 上仍写着 "Body + Chassis or Party + Chassis"，
   现在随板型改为 "Party CAN only"
+- 修复：仓库 flashing/FLASH-WS2CH.bat 里的回退件文件名被批量改版本号时误改成 .12，
+  实际包内回退件是 ROLLBACK-singlcan-v3.30.3-ws2ch.11-en.app.bin
+- 文档：README 新增「下载」章节，指向本版本 release，并写明面板上的
+  "Check for updates / Install update" 读的是上游单板仓库 HalfBilt/t2can-waveshare-2ch，
+  不可用于升级双板固件（实测上游 releases/latest 目前为 .10，比本固件旧；
+  推断上游发布 .13+ 稳定版后会把单 CAN 固件推给双板设备）
+- 文档：页面预览截图（docs/images/）入库并嵌入 README，附离线预览生成方法
+- 清理：移除 dist/ 下与上游同名但内容不同的 .11 固件（那批是本仓库双板线的中间构建，
+  上游 .11 是已发布的 pre-release，同名不同内容会造成二进制混淆）。双板线从 .12 起
+- 构建：Compile-T2CAN-Variants.ps1 新增 -Language en|zh-CN|all，默认 all。
+  只改中文界面时不必重编英文，产物文件名与原来完全一致
 
 # T2CAN Universal v3.30.3
 - Restore TLSSC for Model YL

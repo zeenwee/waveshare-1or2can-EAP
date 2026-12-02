@@ -1,6 +1,6 @@
 {
-  "tag": "v3.30.3-ws2ch.11",
-  "version": "3.30.3-ws2ch.11",
+  "tag": "v3.30.3-ws2ch.12",
+  "version": "3.30.3-ws2ch.12",
   "board": "Waveshare ESP32-S3-CAN-2CH (dual CAN) + Waveshare ESP32-S3-RS485-CAN (single-bus Party)",
   "fqbn": "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,USBMode=hwcdc,CDCOnBoot=cdc,PSRAM=opi,LoopCore=1,EventsCore=1",
   "arduino_core": "esp32:esp32@3.3.12",
@@ -27,49 +27,49 @@
   },
   "validation": "Dual-board build: compiled and regression-tested, NOT yet validated on a car. Which bus carries 0x370 is still undetermined, so board 2's only feature (torque NAG) is not confirmed to work.",
   "files": {
-    "T2CAN-ws2ch-v3.30.3-ws2ch.11-en.app.bin": {
-      "bytes": 1819712,
-      "sha256": "a6a81a38d6cff5d83bf0251fa4009706f22bdc573c03de1c1667e699cd31e8f9",
+    "T2CAN-ws2ch-v3.30.3-ws2ch.12-en.app.bin": {
+      "bytes": 1819792,
+      "sha256": "b7fa3151e4054b2927f390566bc09400a7ffe15b9f60fe9093226b0ac64b5146",
       "purpose": "网页 OTA / Upload firmware",
       "offset": "0x10000",
       "board": "ws2ch",
       "lang": "en"
     },
-    "T2CAN-ws2ch-v3.30.3-ws2ch.11-zh.app.bin": {
-      "bytes": 1823776,
-      "sha256": "58d145de41c2f4240671066b8e1b8abc476d427422f97ac7a627c829cdd24952",
+    "T2CAN-ws2ch-v3.30.3-ws2ch.12-zh.app.bin": {
+      "bytes": 1823920,
+      "sha256": "68f663f7187a52767186240de77839d971bffd8475cfbeb28c4126aca0a940e2",
       "purpose": "网页 OTA / Upload firmware",
       "offset": "0x10000",
       "board": "ws2ch",
       "lang": "zh"
     },
-    "T2CAN-wsrs485-v3.30.3-ws2ch.11-en.app.bin": {
-      "bytes": 1812256,
-      "sha256": "f697b488404d01bc1ebe551130671fce9bb4e18d705867ad0ed084eaa89d665a",
+    "T2CAN-wsrs485-v3.30.3-ws2ch.12-en.app.bin": {
+      "bytes": 1812352,
+      "sha256": "b52adca9e1cf01a7d40c2845756cb129c319abe5af2c299cd644cadb9cc3d400",
       "purpose": "网页 OTA / Upload firmware",
       "offset": "0x10000",
       "board": "wsrs485",
       "lang": "en"
     },
-    "T2CAN-wsrs485-v3.30.3-ws2ch.11-zh.app.bin": {
-      "bytes": 1816304,
-      "sha256": "99d0a5e405da325b41c5ba41d7a32934a318c7b5366da2503c6747a306ed2745",
+    "T2CAN-wsrs485-v3.30.3-ws2ch.12-zh.app.bin": {
+      "bytes": 1816448,
+      "sha256": "07e14f008d8adee94211903e2b6c679a4001c69c41b93ac8b7206b614c6ff96f",
       "purpose": "网页 OTA / Upload firmware",
       "offset": "0x10000",
       "board": "wsrs485",
       "lang": "zh"
     },
-    "T2CAN-ws2ch-v3.30.3-ws2ch.11-en.factory.bin": {
-      "bytes": 1885248,
-      "sha256": "1058366c12416f6f921188777cd38e99461168a27d3b2dbc1d608f6aa3c2ecdc",
+    "T2CAN-ws2ch-v3.30.3-ws2ch.12-en.factory.bin": {
+      "bytes": 1885328,
+      "sha256": "85ec7016cbad9cd8cb9b690b72879dbc9333fe69b4c8ea23e36661ab7c609321",
       "purpose": "首次烧录或救砖 / First flash or recovery (0x0)",
       "offset": "0x0",
       "board": "ws2ch",
       "lang": "en"
     },
-    "T2CAN-ws2ch-v3.30.3-ws2ch.11-zh.factory.bin": {
-      "bytes": 1889312,
-      "sha256": "55e2804964a3aa55289e43ee4bd3d38aa67f1a45a0e0d5c1394ff0028fb889cc",
+    "T2CAN-ws2ch-v3.30.3-ws2ch.12-zh.factory.bin": {
+      "bytes": 1889456,
+      "sha256": "7f998cb27542c2fb8ca8fb09150ec39501e389cb01de711d2d6794cd9dd0ba6d",
       "purpose": "首次烧录或救砖 / First flash or recovery (0x0)",
       "offset": "0x0",
       "board": "ws2ch",

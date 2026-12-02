@@ -146,6 +146,42 @@ Full pin table: [docs/WIRING_X179.md](docs/WIRING_X179.md).
 
 ---
 
+## Download
+
+The firmware package is published as a GitHub release (**pre-release**, not yet validated on a car):
+
+<https://github.com/zeenwee/waveshare-2plus1can-EAP/releases/tag/v3.30.3-ws2ch.12>
+
+| Asset | Contents |
+|---|---|
+| `T2CAN-3CAN-DualBoard-package.zip` | Full package: `app.bin` + `FULLFLASH` images for both boards in EN and ZH, board 1's bootloader/partitions, flash scripts, partition-table validator, `manifest.json`, `SHA256SUMS.txt`, wiring and feature notes |
+| `manifest.json` | sha256 and byte size of every firmware image |
+
+The repository's [`dist/`](dist/) directory is the firmware archive: `.6`–`.10` are the upstream
+single-board historical builds (same names, same bytes as the upstream releases), and the
+**dual-board line starts at `.12`**. The `.11` slot belongs to upstream (whose `.11` is a
+pre-release), so this repository ships no file under that name — that avoids shipping a
+same-named/different-content binary.
+
+> ### ⚠️ Do not upgrade the dual-board firmware with the panel's "Check for updates / Install update"
+>
+> That button reads the release feed of the **upstream single-board repository**
+> `HalfBilt/t2can-waveshare-2ch` — `T2CAN_FW_REPO` in `update_check.h` is hard-coded at compile
+> time (guarded by `#ifndef`, so a build flag can override it).
+>
+> - **Measured**: upstream's current `releases/latest` is `v3.30.3-ws2ch.10`, older than this
+>   firmware's `v3.30.3-ws2ch.12`, so nothing is offered today. The daily auto-check
+>   (off by default) only queries the feed — it never installs on its own.
+> - **Inferred**: once upstream ships a stable `.13` or newer, that button would push a
+>   **single-CAN firmware** to a dual-board device, and a single click on "Install update"
+>   would install it, losing the PARTY_ONLY topology and the board-capability gating.
+>
+> Upgrade the dual-board build with the panel's **Upload an Arduino application .bin**, or with the
+> `FLASH-*.bat` scripts in the package. To point the updater at this repository, define
+> `T2CAN_FW_REPO="zeenwee/waveshare-2plus1can-EAP"` in the build flags.
+
+---
+
 ## Flashing
 
 ```
@@ -185,6 +221,12 @@ See [docs/BUILD.md](docs/BUILD.md).
 ```
 
 The script builds the English and Chinese dashboards and publishes the artifacts to `Final-Build/`.
+When only one side of the UI changed, `-Language zh-CN` (or `en`) rebuilds just that side;
+the artifact file names stay the same:
+
+```powershell
+.\Compile-T2CAN-Variants.ps1 -ProjectPath . -Board rs485can -Language zh-CN
+```
 
 ### Tests
 
