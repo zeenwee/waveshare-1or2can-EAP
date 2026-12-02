@@ -1,6 +1,6 @@
 # T2CAN · Waveshare ESP32-S3-CAN-2CH
 
-[English](README.md) · **中文说明手册** · [X179 接线](docs/WIRING_X179.md) · [0x331 免重启](NO_REBOOT.md) · [变更记录](docs/CHANGELOG.md)
+[English](README.upstream.md) · **中文说明手册** · [X179 接线](docs/WIRING_X179.md) · [0x331 免重启](NO_REBOOT.md) · [变更记录](docs/CHANGELOG.md)
 
 只支持一块板：**Waveshare ESP32-S3-CAN-2CH / -2CH-U**（ESP32-S3R8，16 MB Flash + 8 MB OPI PSRAM）。
 
@@ -47,7 +47,7 @@ XL2515 没有复位引脚，`MCP2515_RST = -1`，所有复位都走 SPI（`Can_A
 ## 一之二、工作原理（全景）
 
 完整的分层说明、7 张 Mermaid 图和"每个功能用哪路 CAN"的矩阵在
-[英文主页的 How it works](README.md#how-it-works)，本页下面也给中文速览。
+[英文主页的 How it works](README.upstream.md#how-it-works)，本页下面也给中文速览。
 
 这里只放最短的版本，方便先建立整体印象：
 

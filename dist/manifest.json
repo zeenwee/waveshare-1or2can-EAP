@@ -1,36 +1,79 @@
 {
-  "tag": "v3.30.3-ws2ch.10",
-  "version": "3.30.3-ws2ch.10",
-  "board": "Waveshare ESP32-S3-CAN-2CH (and -2CH-U)",
+  "tag": "v3.30.3-ws2ch.11",
+  "version": "3.30.3-ws2ch.11",
+  "board": "Waveshare ESP32-S3-CAN-2CH (dual CAN) + Waveshare ESP32-S3-RS485-CAN (single-bus Party)",
   "fqbn": "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,USBMode=hwcdc,CDCOnBoot=cdc,PSRAM=opi,LoopCore=1,EventsCore=1",
   "arduino_core": "esp32:esp32@3.3.12",
   "library": "autowp-mcp2515@1.3.1",
   "flash_size": "16MB",
   "app_partition": "0x10000 (3MB, dual OTA)",
+  "boards": {
+    "ws2ch": {
+      "hardware": "Waveshare ESP32-S3-CAN-2CH / -2CH-U",
+      "can_a": "XL2515 over SPI (GPIO 17/21/41/42)",
+      "can_b": "ESP32-S3 TWAI (GPIO 15/16)",
+      "topology": "BODY_CHASSIS / PARTY_CHASSIS",
+      "x179_pins": "13/14 Chassis, 9/10 Body",
+      "factory_image": "yes - partition table measured on this board"
+    },
+    "wsrs485": {
+      "hardware": "Waveshare ESP32-S3-RS485-CAN",
+      "can_a": "absent (no MCP2515 on this board)",
+      "can_b": "ESP32-S3 TWAI (GPIO 15/16)",
+      "topology": "PARTY_ONLY",
+      "x179_pins": "2/3 Party",
+      "factory_image": "no - read this board's own partition table at 0x8000 first"
+    }
+  },
+  "validation": "Dual-board build: compiled and regression-tested, NOT yet validated on a car. Which bus carries 0x370 is still undetermined, so board 2's only feature (torque NAG) is not confirmed to work.",
   "files": {
-    "T2CAN-ws2ch-v3.30.3-ws2ch.10-en.app.bin": {
-      "bytes": 1910704,
-      "sha256": "1959d4a69c6116ced30c775edf61f2ab438adeb354f5a50c63319f661e0b7b91",
-      "purpose": "\u7f51\u9875 OTA / Upload firmware",
-      "offset": "0x10000"
+    "T2CAN-ws2ch-v3.30.3-ws2ch.11-en.app.bin": {
+      "bytes": 1819712,
+      "sha256": "a6a81a38d6cff5d83bf0251fa4009706f22bdc573c03de1c1667e699cd31e8f9",
+      "purpose": "网页 OTA / Upload firmware",
+      "offset": "0x10000",
+      "board": "ws2ch",
+      "lang": "en"
     },
-    "T2CAN-ws2ch-v3.30.3-ws2ch.10-en.factory.bin": {
-      "bytes": 1976240,
-      "sha256": "00a0c10fc6f5088c85a16f116731d93d689f93b070767c22a0160c2e98848091",
-      "purpose": "\u9996\u6b21\u70e7\u5f55\u6216\u6551\u7816 / First flash or recovery (0x0)",
-      "offset": "0x0"
+    "T2CAN-ws2ch-v3.30.3-ws2ch.11-zh.app.bin": {
+      "bytes": 1823776,
+      "sha256": "58d145de41c2f4240671066b8e1b8abc476d427422f97ac7a627c829cdd24952",
+      "purpose": "网页 OTA / Upload firmware",
+      "offset": "0x10000",
+      "board": "ws2ch",
+      "lang": "zh"
     },
-    "T2CAN-ws2ch-v3.30.3-ws2ch.10-zh.app.bin": {
-      "bytes": 1914688,
-      "sha256": "fc4a0ce26eef5c7c861ff2c922e40d0ab60693f953d143d39cc20042dfbe36e2",
-      "purpose": "\u7f51\u9875 OTA / Upload firmware",
-      "offset": "0x10000"
+    "T2CAN-wsrs485-v3.30.3-ws2ch.11-en.app.bin": {
+      "bytes": 1812256,
+      "sha256": "f697b488404d01bc1ebe551130671fce9bb4e18d705867ad0ed084eaa89d665a",
+      "purpose": "网页 OTA / Upload firmware",
+      "offset": "0x10000",
+      "board": "wsrs485",
+      "lang": "en"
     },
-    "T2CAN-ws2ch-v3.30.3-ws2ch.10-zh.factory.bin": {
-      "bytes": 1980224,
-      "sha256": "77756b16a171f97a16fa92a2d489b69fa6802b270f5d51a5b3784c34e15055ba",
-      "purpose": "\u9996\u6b21\u70e7\u5f55\u6216\u6551\u7816 / First flash or recovery (0x0)",
-      "offset": "0x0"
+    "T2CAN-wsrs485-v3.30.3-ws2ch.11-zh.app.bin": {
+      "bytes": 1816304,
+      "sha256": "99d0a5e405da325b41c5ba41d7a32934a318c7b5366da2503c6747a306ed2745",
+      "purpose": "网页 OTA / Upload firmware",
+      "offset": "0x10000",
+      "board": "wsrs485",
+      "lang": "zh"
+    },
+    "T2CAN-ws2ch-v3.30.3-ws2ch.11-en.factory.bin": {
+      "bytes": 1885248,
+      "sha256": "1058366c12416f6f921188777cd38e99461168a27d3b2dbc1d608f6aa3c2ecdc",
+      "purpose": "首次烧录或救砖 / First flash or recovery (0x0)",
+      "offset": "0x0",
+      "board": "ws2ch",
+      "lang": "en"
+    },
+    "T2CAN-ws2ch-v3.30.3-ws2ch.11-zh.factory.bin": {
+      "bytes": 1889312,
+      "sha256": "55e2804964a3aa55289e43ee4bd3d38aa67f1a45a0e0d5c1394ff0028fb889cc",
+      "purpose": "首次烧录或救砖 / First flash or recovery (0x0)",
+      "offset": "0x0",
+      "board": "ws2ch",
+      "lang": "zh"
     }
   }
 }

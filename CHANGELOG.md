@@ -1,3 +1,12 @@
+# waveshare-2+1can-EAP · v3.30.3-ws2ch.11
+- 双板三路 CAN：新增 Waveshare ESP32-S3-RS485-CAN 板型（PARTY_ONLY 拓扑），
+  与 ESP32-S3-CAN-2CH 组成 2+1 三路，解开 Advanced EAP 与扭矩 NAG 的二选一
+- 拓扑驱动重构：拓扑角色表成为唯一真值源，新增板级 CAN 控制器能力集门控
+- NAG 引擎按槽位参数化，板 2 的扭矩 NAG 走 CAN B（TWAI），逻辑与板 1 完全一致
+- 面板新增 "Party only" 拓扑项，按板型自动显示，并隐藏无意义的单 CAN 模式开关
+- 编译期剔除无 MCP2515 板型的 SPI / CAN A 初始化路径
+- 回归：基线 204/46/158 → 205/47/158，零新增失败；新增 PARTY_ONLY 拓扑契约测试
+
 # T2CAN Universal v3.30.3
 - Restore TLSSC for Model YL
 - Added Chinese Language variant

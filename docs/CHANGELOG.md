@@ -1,5 +1,26 @@
 # 变更记录
 
+## v3.30.3-ws2ch.11（双板三路 CAN）
+
+这一版把「物理控制器 ↔ 逻辑总线」从硬编码改成**拓扑表 + 板级能力集**，
+并新增第二块板的固件形态（PARTY_ONLY）。
+
+- `pin_config.h`：新增 `BOARD_WAVESHARE_S3_RS485_CAN` 板型（仅 TWAI，无 MCP2515），
+  引入 `BOARD_CAN_CONTROLLERS` 能力集与 `MCP2515_PRESENT` 宏
+- `vehicle_profile.h`：新增 `VEHICLE_TOPOLOGY_PARTY_ONLY = 4`；
+  `vehicleProfileCanARole()` / `vehicleProfileCanBRole()` 成为角色唯一真值源；
+  语义有效（板无关）与板级有效分离，便于单测
+- `can_core.h`：NAG 引擎按槽位参数化（`nagProcessPartyFrame(rxf, slot)`），
+  板 2 的扭矩 NAG 走 CAN B
+- `can_runtime.h` / `.ino`：编译期剔除 MCP2515 / SPI 路径；
+  TX 屏障保持槽位语义，补偿条件改为 `activeCanAAbsent() && MCP2515_PRESENT`
+- `web_api.h` / `vehicle_logic.h`：无 MCP2515 的板拒绝关闭 CAN A 缺席标记（409）
+- 面板（EN + zh）：新增 "Party only" 拓扑项，按板型显示并隐藏单 CAN 开关
+- 新增 `tests/test_party_only_topology_static.py`
+
+回归：基线树 204 项 / 46 通过 / 158 失败 → 改动树 **205 / 47 / 158**，
+**零新增失败**（基线那 158 项是本机无 C++ 编译器导致的环境性失败）。
+
 ## v3.30.3-ws2ch.10
 
 这一版只修 **无线面板** 的三个显示/交互 bug，CAN 时序、TWAI/XL2515 参数、

@@ -1,134 +1,244 @@
-# T2CAN · Waveshare ESP32-S3-CAN-2CH
+# waveshare-2+1can-EAP
 
-One board only: **Waveshare ESP32-S3-CAN-2CH / -2CH-U** (ESP32-S3R8, 16 MB flash + 8 MB OPI PSRAM).
+**Two Waveshare ESP32-S3 boards that cover all three CAN buses of a Tesla Model 3/Y (X179).**
 
-Based on upstream [06066060606060/t2can-universal-unlock](https://github.com/06066060606060/t2can-universal-unlock) v3.30.3
-(commit `7463e08`), with the 0x331 no-reboot module from
-[baicyber/t2can-no-reboot](https://github.com/baicyber/t2can-no-reboot), plus Waveshare pin
-support, an optional external Wi-Fi uplink, and a few stability changes.
+A single `ESP32-S3-CAN-2CH` has only two CAN channels, while the X179 exposes three bus pairs
+(Party / Body / Chassis). On a regular 3/Y that means **Advanced EAP and torque NAG are physically
+mutually exclusive** — one of them can never be used.
 
-> ⚠️ Research / educational use only. This firmware writes to a vehicle CAN bus and sends
-> frames to vehicle controllers. **Do not use it on public roads or anywhere a fault could
-> put people or property at risk.** Wiring, configuration and compliance are your own
-> responsibility.
+This repo adds a second board (`ESP32-S3-RS485-CAN`) to supply the third channel and removes the
+either/or:
 
-[中文](README.zh-CN.md) · [X179 wiring](docs/WIRING_X179.md) · [0x331 no-reboot](NO_REBOOT.md) · [Changelog](docs/CHANGELOG.md)
+|  | Board 1 | Board 2 |
+|---|---|---|
+| Hardware | Waveshare **ESP32-S3-CAN-2CH** | Waveshare **ESP32-S3-RS485-CAN** |
+| CAN A | XL2515 over SPI (GPIO 17/21/41/42) | **absent** (no MCP2515 on this board) |
+| CAN B | ESP32-S3 built-in TWAI (GPIO 15/16) | ESP32-S3 built-in TWAI (GPIO 15/16) |
+| Wired to X179 | 13/14 Chassis + 9/10 Body | 2/3 Party |
+| Panel topology | Body + Chassis | Party only |
+| Owns | Advanced EAP, TSL9 NAG, 0x331 no-reboot, TLSSC restore, EU Unlock/Summon R79, ISA suppression, ULC 0x3F8, Body Controls, pedal map 0x334, battery preheat | Torque NAG |
 
-> **Wi-Fi note**: this is not an NAPT repeater. The module joins an existing 2.4 GHz
-> network (car hotspot, home router, phone hotspot); your phone joins the same network and
-> keeps its own internet, and the module stops hijacking DNS once it has an uplink. The
-> P4 project's "Wi-Fi repeater" is the other approach — phone stays on the module's AP and
-> the module forwards its traffic.
+**One source tree, two artifacts.** The same code is compiled with either
+`-DBOARD_WAVESHARE_S3_CAN_2CH` or `-DBOARD_WAVESHARE_S3_RS485_CAN`; both boards report the same
+firmware version.
 
-## Board to firmware bus map
+---
 
-| Board terminal | Controller | Firmware role | Pins |
-|---|---|---|---|
-| `CAN_1` | ESP32-S3 internal TWAI (isolated) | **CAN B · Chassis** | TX=15, RX=16 |
-| `CAN_2` | XL2515QF20 (MCP2515-compatible, 16 MHz) | **CAN A · Body** | CS=17, SCLK=21, MOSI=41, MISO=42 |
+## Why this split
 
-The dashboard shows `CAN A = BODY` and `CAN B = CHASSIS`, i.e. the reverse order of the
-silkscreen. That is expected, not a wiring bug.
+The X179 bus assignment is fixed, but there are only two CAN channels:
 
-## What this repository adds
+- **Advanced EAP** needs Body CAN *and* Chassis CAN
+- **Torque NAG** needs Party CAN
 
-1. **Waveshare 2CH pins** (`BOARD_WAVESHARE_S3_CAN_2CH`) as the single build target.
-2. **0x331 replay no-reboot** (`tlssc_replay.h`), including the NVS flush fix and a UI toggle.
-3. **External Wi-Fi (STA)**: join a home router, the car hotspot or a phone hotspot; the
-   on-board AP is never torn down.
-4. **OTA rollback** (`ota_rollback.h`): a new image must survive 30 s and reach CAN + web init.
-5. **Captive portal** (`captive_portal.h`): the dashboard pops up when joining the AP, and the
-   DNS lure stops as soon as the uplink is up.
-6. **Web loop-health counters** in `/api/system`, measurement only — no timing changes.
+With one board you either wire Body+Chassis (no Party → no torque NAG) or Party+Chassis
+(no Body → no Advanced EAP). Two boards, each owning a non-overlapping feature set, removes the
+choice.
 
-See [docs/CHANGELOG.md](docs/CHANGELOG.md) for details.
+### Topologies are role-driven, not slot-hardcoded
+
+This work replaces hard-coded "physical controller ↔ logical bus" assumptions with a
+**topology table + board capability set**:
+
+- `vehicleProfileCanARole()` / `vehicleProfileCanBRole()` in `vehicle_profile.h` are the single
+  source of truth for "which wire carries which bus"; every feature gate derives from a role
+  comparison
+- A fourth topology `VEHICLE_TOPOLOGY_PARTY_ONLY = 4` was added (Party on CAN B, CAN A has no role)
+- Each board declares which CAN controllers it owns (`BOARD_CAN_CONTROLLERS`); a topology is only
+  selectable when the controllers it needs are a subset of that set — a board without an MCP2515
+  **cannot** select a topology that needs CAN A
+- The NAG engine is parameterised by **slot** (`nagProcessPartyFrame(rxf, slot)`): board 1 uses
+  CAN A (MCP2515), board 2 uses CAN B (TWAI), with identical logic
+
+See [docs/party-only-firmware-spec.md](docs/party-only-firmware-spec.md) and
+[docs/dual-board-plan.md](docs/dual-board-plan.md) for the details.
+
+---
+
+## Feature matrix
+
+### Board 2 · Party only (CAN B = Party)
+
+| Feature | State | Why |
+|---|---|---|
+| Torque NAG (0x370) | ✅ | Party is on CAN B |
+| Advanced EAP / Auto Blinker 0x24A | ❌ | no Body CAN and no Chassis CAN |
+| TSL9 NAG | ❌ | TSL9 rides Body CAN A 0x39B → board 1 |
+| EU Unlock / Summon R79 | ❌ | needs the Chassis bus |
+| ISA suppression | ❌ | needs the Chassis bus |
+| ULC 0x3F8 no-confirm | ❌ | needs the Chassis bus |
+| TLSSC restore / Banned Car | ❌ | needs the Chassis bus |
+| Body Controls | ❌ | needs Body CAN |
+| Pedal map 0x334 / AP Drive Profile | ❌ | needs Body CAN |
+| Battery preheat | ❌ | needs the Vehicle/Body bus |
+| 0x331 no-reboot | ❌ | rides Chassis → board 1 |
+
+### Board 1 · Body + Chassis (CAN A = Body, CAN B = Chassis)
+
+| Feature | State |
+|---|---|
+| Advanced EAP / Auto Blinker 0x24A | ✅ |
+| TSL9 NAG (Body CAN A 0x39B) | ✅ |
+| 0x331 no-reboot (Chassis CAN B) | ✅ |
+| TLSSC restore / Banned Car | ✅ |
+| EU Unlock / Summon R79 / ISA suppression / ULC 0x3F8 | ✅ |
+| Body Controls / pedal map 0x334 / AP Drive Profile / battery preheat | ✅ |
+| Torque NAG | ❌ Party is not on this board → board 2 |
+
+---
+
+## Wiring
+
+### Board 2 (ESP32-S3-RS485-CAN)
+
+- X179 **2/3 (Party)** → the board's CAN terminal H/L
+- The CAN path is digitally isolated (π163E31): logic-side ground = `GND`, isolated-side = `SGND`
+- The DC input `J2 VIN/GND` sits on the **logic side**, so feeding it vehicle 12 V does not break
+  the CAN isolation
+- The firmware never touches RS485: GPIO 17/18/21 are unused and SPI is not initialised
+
+### Board 1 (ESP32-S3-CAN-2CH)
+
+- X179 **13/14 (Chassis)** → `CAN_1` (TWAI, GPIO 15/16)
+- X179 **9/10 (Body)** → `CAN_2` (XL2515, SPI)
+
+Full pin table: [docs/WIRING_X179.md](docs/WIRING_X179.md).
+**Measure with a multimeter before wiring** — the X179 has at least four electrical variants
+(20/26-pin, post-SOP10, X177), and copying someone else's pin table can connect the wrong bus.
+
+---
 
 ## Flashing
 
-### Dashboard, demo and update check
-
-The dashboard uses an iOS-style grouped layout, with a settings filter strip
-(`All / Assist / Lane & steering / R79 / Body & climate / Lab / System`) that only
-hides rows and never changes a value.
-
-Nothing to flash to look around — both are pure front-end mocks:
-
-- Feature overview: <https://halfbilt.github.io/t2can-waveshare-2ch/demo/>
-- Offline console: <https://halfbilt.github.io/t2can-waveshare-2ch/demo/dashboard.html>
-
-The console follows the real boot order: pick a vehicle, pick the CAN topology
-that matches the wiring you actually installed, save, and only then does the
-normal dashboard appear. What you see in the demo is what the flashed unit
-shows.
-
-**Check for updates** lives under Settings → Firmware Update. `Check now` only
-reads release metadata; `Install update` stops CAN first, verifies size and
-SHA-256 while streaming, and reboots only on a match. The daily check is off by
-default and needs a joined 2.4 GHz network.
-
-The About page now lists this repository first, the site/demo second, and
-upstream as a note.
-
-- Browser (Chrome / Edge): the installer on the repository Pages site, or the `web/` folder
-- Full image: `esptool.py --chip esp32s3 -p <COM> write_flash 0x0 ...-en.factory.bin`
-- OTA from the dashboard: upload `...-en.app.bin`
-
-SHA-256 for every artifact is in `dist/manifest.json`.
-
-## Build
-
-```powershell
-powershell -File Compile-T2CAN-Variants.ps1 -ArduinoCli <arduino-cli.exe> -Python <python.exe>
+```
+flashing\FLASH-WS2CH.bat COM3       # board 1
+flashing\FLASH-RS485CAN.bat COM3    # board 2 (reads and gates on the partition table)
 ```
 
-Or the release script, which also checks size, `esptool image-info` segments and feature markers:
+Both scripts write **only the app0 partition (0x10000)** and leave bootloader / partitions / NVS
+untouched, so your vehicle profile, topology and danger-zone switches survive.
+
+> **Read board 2's own partition table before the first flash.**
+> `FLASH-RS485CAN.bat` reads `0x8000` back and runs `tools/verify_partition.py` to check that
+> `app0` sits at `0x10000` and is ≥ 1.82 MB — it **aborts automatically** if the check fails.
+> The RS485-CAN board is a different Waveshare product line and may not share the 2CH layout.
+
+### Panel setup
+
+- **Board 2**: Settings → Wiring → Topology → **Party only**
+- **Board 1**: Settings → Wiring → Topology → **Body + Chassis**
+- The "single CAN mode" toggle is unavailable on board 2 (it has no CAN A; the API returns 409)
+- If board 1 had "single CAN mode" on, turn it **off and reboot** to restore dual CAN — no
+  reflash needed
+
+---
+
+## Building
+
+Needs Arduino CLI 1.5+, `esp32:esp32@3.3.12`, `autowp-mcp2515@1.3.1`, Python 3 with zopfli.
+See [docs/BUILD.md](docs/BUILD.md).
 
 ```powershell
-python tools/release.py --arduino-cli <arduino-cli.exe> --esptool <esptool.exe> --boot-app0 <core>/tools/partitions/boot_app0.bin
+# board 2: single-bus Party
+.\Compile-T2CAN-Variants.ps1 -ProjectPath . -Board rs485can
+
+# board 1: dual CAN
+.\Compile-T2CAN-Variants.ps1 -ProjectPath . -Board ws2ch
 ```
 
-Requires Arduino CLI 1.5+, `esp32:esp32@3.3.12`, `autowp-mcp2515@1.3.1`, Python 3 + `zopfli`.
+The script builds the English and Chinese dashboards and publishes the artifacts to `Final-Build/`.
 
-## Credits & license
+### Tests
+
+```powershell
+python device_read/run_tests.py .
+```
+
+The suite has 205 cases. **On a machine without a C++ compiler** every C++ host case fails with
+`FileNotFoundError` — that is an environment limit, not a code defect, so regressions must be
+judged by **set comparison against the baseline** (this change: baseline 204/46/158 →
+205/47/158, zero new failures).
+
+The new `tests/test_party_only_topology_static.py` parses the **real role table** out of
+`vehicle_profile.h` and evaluates the truth table on top of it, covering the role table, topology
+families, board capability gating, "every Chassis/Body feature is false under PARTY_ONLY", and the
+unchanged behaviour of board 1's three legacy topologies.
+
+---
+
+## Repository layout
+
+```
+T2CAN-Universal-v3.30.3-LP_YL.ino   main sketch
+pin_config.h                        board selection / CAN controller capability set / pins
+vehicle_profile.h                   topology role table (single source of truth) + board gating
+can_core.h / can_runtime.h          slot-parameterised NAG engine and CAN runtime
+vehicle_logic.h / web_api.h         feature gates and the web API
+dashboard_source.html               English dashboard source
+zh-CN/                              Chinese dashboard source
+flashing/                           flashing scripts and partition-table verifier
+docs/                               wiring, build, changelog, dual-board plan and spec
+tests/                              test suite
+tools/                              dashboard build, release helpers
+```
+
+---
+
+## Relationship to upstream
+
+This repository is **based on** the following GPL-3.0 projects and adds the dual-board,
+topology-driven refactor on top:
+
+- [HalfBilt/t2can-waveshare-2ch](https://github.com/HalfBilt/t2can-waveshare-2ch) — direct origin of this repo (single-board dual-CAN version)
+- [06066060606060/t2can-universal-unlock](https://github.com/06066060606060/t2can-universal-unlock) v3.30.3 (commit `7463e08`) — base upstream
+- [baicyber/t2can-no-reboot](https://github.com/baicyber/t2can-no-reboot) — 0x331 no-reboot module
+- [YemaoLuo/t2can-universal-unlock](https://github.com/YemaoLuo/t2can-universal-unlock) PR #34 — Waveshare pin support
+- Hardware: [waveshareteam/ESP32-S3-CAN-2CH](https://github.com/waveshareteam/ESP32-S3-CAN-2CH)
+
+The full upstream single-board documentation is preserved in
+[README.upstream.md](README.upstream.md) (also [English](README.upstream.en.md) ·
+[Français](README.upstream.fr.md) · [中文](README.upstream.zh-CN.md)).
+
+### Credits & license
 
 - Upstream: [06066060606060/t2can-universal-unlock](https://github.com/06066060606060/t2can-universal-unlock) (GPL-3.0)
 - No-reboot: [baicyber/t2can-no-reboot](https://github.com/baicyber/t2can-no-reboot)
 - Waveshare support: [YemaoLuo/t2can-universal-unlock](https://github.com/YemaoLuo/t2can-universal-unlock) PR #34
 - Hardware: [waveshareteam/ESP32-S3-CAN-2CH](https://github.com/waveshareteam/ESP32-S3-CAN-2CH)
 
-Upstream `LICENSE.txt` and disclaimer are kept; the whole repository stays GPL-3.0.
+**Distributed under GPL-3.0; upstream `LICENSE.txt` and notices are kept.**
+This repository is a derivative work of the upstream GPL-3.0 project and is distributed under the
+same license.
+
+---
 
 ## Disclaimer and scope
 
-This project is an open technical effort for **CAN bus protocol research, embedded development
-study and bench validation**. Source, firmware, documentation and the web installer are provided
-"AS IS", without warranty of any kind, express or implied, including merchantability, fitness for a
-particular purpose and non-infringement.
+This project is for **CAN protocol research, embedded study and bench validation only** — on a
+closed course, a test bench, or your own car. Source, firmware, docs and the installer are provided
+**AS IS**, without warranty of any kind.
 
-1. **Scope.** Closed courses, test benches, offline environments, or study on a vehicle you own.
-2. **Prohibited use.** Not for public roads, highways, or any situation that could endanger people
-   or property; not for commercial fleets, rental, test-drive, car-sharing or third-party vehicles.
-3. **Not a cracking tool.** This is a protocol-research and interoperability tool. It does not
-   provide or endorse circumvention of manufacturer security controls, paid feature licensing,
-   regional restrictions or regulatory requirements, and offers no paid unlocking or retrofit
-   service.
-4. **Safety-critical systems.** Driver assistance and vehicle control are safety-critical. Any
-   non-OEM frame injection can put a system into a state the manufacturer never validated.
-   Accidents, injury, property damage, voided warranty, inspection or insurance disputes are the
-   user's responsibility.
-5. **Compliance.** You are responsible for local law, radio and EMC rules, and the manufacturer's
-   service and warranty terms. This project makes no compliance determination and is not legal
-   advice.
-6. **Liability.** To the maximum extent permitted by law, authors and contributors accept no
-   liability for direct, indirect, incidental, special or consequential damages. Back up your
-   partitions and NVS, and confirm you can roll back, before flashing.
-7. **Trademarks.** Tesla, Model 3/Y/S/X, Autopilot and FSD are trademarks of their respective
-   owners. This project is not affiliated with, authorised, sponsored or endorsed by Tesla, Inc.
+- **Not for road use.** Never use it on public roads, in traffic, or anywhere a fault could
+  endanger people or property, and never on rental, fleet, shared or third-party vehicles.
+- **Not a cracking tool.** It exists for interoperability research. It does not provide, condone
+  or support bypassing manufacturer security, paid feature licensing, regional restrictions or
+  regulation, and no unlocking service is offered.
+- **You own the risk.** Driver assistance and vehicle control are safety-critical. Any non-OEM
+  firmware that injects CAN frames can leave the car in an unexpected state. You are responsible
+  for every frame your installation puts on the bus.
+- **Never operate the console while driving.** Not the panel, not the USB logger, not the
+  terminal.
 
-Rights holders who believe content here infringes their rights may open an issue; we will review
-and act promptly.
+The complete upstream disclaimer is in
+[README.upstream.md](README.upstream.md#disclaimer-and-scope).
 
-## Not verified
+---
 
-Nothing here has been validated on a real car. CAN timing, task priorities and the
-TWAI/XL2515 parameters are untouched from upstream.
+## Known open question
+
+Which bus carries `0x370` / `0x399` has **not been determined on a real car** (this project's docs
+say Party; community write-ups say Chassis). It decides whether board 2 has any usable function
+at all — if 0x370 actually rides Chassis, board 2 does nothing.
+
+How to settle it: put board 1 back into dual-CAN mode and let `driver_monitor_capture` watch CAN A
+and CAN B at the same time; the bus that carries `0x370` is the answer.

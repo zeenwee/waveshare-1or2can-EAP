@@ -1,224 +1,205 @@
-# T2CAN · Waveshare ESP32-S3-CAN-2CH
+# waveshare-2+1can-EAP
 
-**English** · [中文说明手册](README.zh-CN.md) · [X179 wiring](docs/WIRING_X179.md) · [0x331 no-reboot](NO_REBOOT.md) · [Changelog](docs/CHANGELOG.md)
+**用两块 Waveshare ESP32-S3 板子，把 Tesla Model 3/Y（X179）的三对 CAN 总线全部接上。**
 
-One board is supported: **Waveshare ESP32-S3-CAN-2CH / -2CH-U** (ESP32-S3R8, 16 MB flash + 8 MB OPI PSRAM).
+单块 `ESP32-S3-CAN-2CH` 只有两个 CAN 通道，而 X179 上有三对总线（Party / Body / Chassis）。
+结果是常规 3/Y 上 **Advanced EAP 与扭矩 NAG 物理上二选一**——总有一半功能用不了。
 
-> **This repository is written by AI.** Firmware, pin adaptation, web console, installer and docs
-> are generated, built and released by an AI agent (OpenAI Codex) under the maintainer's
-> direction. The maintainer reviews the output and verifies releases on his own car. The goal is a
-> T2CAN build for this board that one person can keep maintaining: if something is wrong, open an
-> issue with your car model, wiring, firmware version, symptom and logs.
+本仓库加第二块板（`ESP32-S3-RS485-CAN`）补上第三路，把这个二选一解开：
 
-Based on upstream [06066060606060/t2can-universal-unlock](https://github.com/06066060606060/t2can-universal-unlock)
-v3.30.3 (commit `7463e08`), with the 0x331 no-reboot module from
-[baicyber/t2can-no-reboot](https://github.com/baicyber/t2can-no-reboot), plus Waveshare pin support,
-an optional external Wi-Fi uplink and a few stability fixes.
-
-> ⚠️ **Bench testing, code review and research only.** This firmware writes frames to vehicle
-> CAN buses. Full terms: [Disclaimer](#disclaimer-and-scope).
-
-## What it does
-
-The dashboard is a single-screen console served by the board itself, no app and no cloud:
-pick the car model and wiring on first boot, then everything (feature toggles, NAG, R79, TLSSC,
-Battery Preheat, Wi-Fi, firmware update) lives under one grouped settings page. The module also
-joins an existing 2.4 GHz network — car hotspot, home router, phone hotspot — so your phone keeps
-its own internet while still reaching the console.
-
-| First boot | Running console | Settings |
+|  | 板 1 | 板 2 |
 |---|---|---|
-| ![Setup](docs/images/preview-setup.png) | ![Dashboard](docs/images/preview-dashboard.png) | ![Settings](docs/images/preview-settings.png) |
+| 硬件 | Waveshare **ESP32-S3-CAN-2CH** | Waveshare **ESP32-S3-RS485-CAN** |
+| CAN A | XL2515 over SPI（GPIO 17/21/41/42） | **不存在**（本板没有 MCP2515） |
+| CAN B | ESP32-S3 内置 TWAI（GPIO 15/16） | ESP32-S3 内置 TWAI（GPIO 15/16） |
+| 接到 X179 | 13/14 Chassis + 9/10 Body | 2/3 Party |
+| 面板拓扑 | Body + Chassis | Party only |
+| 负责的功能 | Advanced EAP、TSL9 NAG、0x331 补发、TLSSC 恢复、EU Unlock/Summon R79、ISA 抑制、ULC 0x3F8、Body Controls、踏板 0x334、电池预热 | 扭矩 NAG |
 
-Desktop browsers work too (screenshots come from the demo page, data is mock):
+**一份源码，两个产物。** 同一份代码用 `-DBOARD_WAVESHARE_S3_CAN_2CH` 或
+`-DBOARD_WAVESHARE_S3_RS485_CAN` 编译，固件版本号两块板相同。
 
-![Desktop](docs/images/preview-desktop.png)
+---
 
-Nothing to flash if you only want to look around:
-[feature overview](https://halfbilt.github.io/t2can-waveshare-2ch/demo/) ·
-[offline console](https://halfbilt.github.io/t2can-waveshare-2ch/demo/dashboard.html)
+## 为什么这样分
 
-## Which project to use
+X179 的三对总线分工是固定的，而 CAN 通道只有两个：
 
-| Project | Fits this board? |
+- **Advanced EAP** 需要 Body CAN + Chassis CAN 两路
+- **扭矩 NAG** 需要 Party CAN 一路
+
+单板要么接 Body+Chassis（没有 Party，扭矩 NAG 用不了），
+要么接 Party+Chassis（没有 Body，Advanced EAP 用不了）。
+
+两块板各管一路互不重叠的功能，就不存在二选一。
+
+### 拓扑是角色驱动的，不是槽位写死的
+
+本次实现把「物理控制器 ↔ 逻辑角色」从硬编码改成**拓扑表 + 板级能力集**：
+
+- `vehicle_profile.h` 里的 `vehicleProfileCanARole()` / `vehicleProfileCanBRole()`
+  是「哪个逻辑总线走哪根线」的唯一真值源，所有功能门控都从角色比较派生
+- 新增第 4 种拓扑 `VEHICLE_TOPOLOGY_PARTY_ONLY = 4`（Party 走 CAN B，CAN A 无角色）
+- 板型声明自己拥有哪些 CAN 控制器（`BOARD_CAN_CONTROLLERS`），
+  拓扑需要的控制器必须是它的子集——没有 MCP2515 的板**不可能**选到要 CAN A 的拓扑
+- NAG 引擎按**槽位**参数化（`nagProcessPartyFrame(rxf, slot)`），
+  板 1 走 CAN A（MCP2515），板 2 走 CAN B（TWAI），逻辑完全一致
+
+细节见 [docs/party-only-firmware-spec.md](docs/party-only-firmware-spec.md)
+与 [docs/dual-board-plan.md](docs/dual-board-plan.md)。
+
+---
+
+## 功能矩阵
+
+### 板 2 · Party only（CAN B = Party）
+
+| 功能 | 状态 | 原因 |
+|---|---|---|
+| 扭矩 NAG（0x370） | ✅ | Party 在 CAN B |
+| Advanced EAP / Auto Blinker 0x24A | ❌ | 没有 Body CAN，也没有 Chassis CAN |
+| TSL9 NAG | ❌ | TSL9 走 Body CAN A 0x39B，归板 1 |
+| EU Unlock / Summon R79 | ❌ | 需要 Chassis 总线 |
+| ISA 抑制 | ❌ | 需要 Chassis 总线 |
+| ULC 0x3F8 免确认 | ❌ | 需要 Chassis 总线 |
+| TLSSC 恢复注入 / Banned Car | ❌ | 需要 Chassis 总线 |
+| Body Controls | ❌ | 需要 Body CAN |
+| 踏板 0x334 / AP Drive Profile | ❌ | 需要 Body CAN |
+| 电池预热 | ❌ | 需要 Vehicle/Body 总线 |
+| 0x331 补发 | ❌ | 走 Chassis 总线，归板 1 |
+
+### 板 1 · Body + Chassis（CAN A = Body，CAN B = Chassis）
+
+| 功能 | 状态 |
 |---|---|
-| **This repository** | ✅ Waveshare 2CH only, one build target, web installer included |
-| `06066060606060/t2can-universal-unlock` | ⚠️ Most features, but no Waveshare pin map — the board will not work |
-| `baicyber/t2can-no-reboot` | ⚠️ Source of the no-reboot logic, still targets LilyGO T-2CAN |
-| `zhangjunhou/t2can-waveshare-s3-can-2ch` | ❌ Core rolled back to 2.0.17, rewritten BLE security, XL2515 not really stopped during OTA |
-| `YemaoLuo/t2can-universal-unlock` PR #34 | ⚠️ Adds Waveshare pins, no no-reboot and no STA uplink |
-| `hypery11/flipper-tesla-fsd` | ❌ Flipper Zero accessory, not T2CAN firmware; only its OTA rollback and portal ideas are borrowed |
+| Advanced EAP / Auto Blinker 0x24A | ✅ |
+| TSL9 NAG（Body CAN A 0x39B） | ✅ |
+| 0x331 补发（Chassis CAN B） | ✅ |
+| TLSSC 恢复注入 / Banned Car | ✅ |
+| EU Unlock / Summon R79 / ISA 抑制 / ULC 0x3F8 | ✅ |
+| Body Controls / 踏板 0x334 / AP Drive Profile / 电池预热 | ✅ |
+| 扭矩 NAG | ❌ Party 不在这块板上，归板 2 |
 
-## Board to firmware bus map
+---
 
-| Board terminal | Controller | Firmware role | Pins |
-|---|---|---|---|
-| `CAN_1` | ESP32-S3 internal TWAI (isolated) | **CAN B · Chassis** | TX=15, RX=16 |
-| `CAN_2` | XL2515QF20 (MCP2515-compatible, 16 MHz) | **CAN A · Body** | CS=17, SCLK=21, MOSI=41, MISO=42 |
+## 接线
 
-The console shows `CAN A = BODY` and `CAN B = CHASSIS`, the reverse of the silkscreen. That is
-expected, not a wiring bug. The XL2515 has no reset pin (`MCP2515_RST = -1`), so every reset goes
-over SPI; INT (GPIO 18) is unused and the driver polls.
+### 板 2（ESP32-S3-RS485-CAN）
 
-## How it works
+- X179 **2/3（Party）** → 板子 CAN 端子 H/L
+- 本板 CAN 走数字隔离（π163E31）：逻辑侧地 = `GND`，隔离侧地 = `SGND`
+- DC 输入 `J2 VIN/GND` 在**逻辑侧**，接车载 12V 不会破坏 CAN 隔离
+- 固件不使用 RS485：GPIO 17/18/21 一个都没占，SPI 也不会初始化
 
-Two buses, one decision layer. Every feature follows the same rule: read a real OEM frame, modify
-only the target bits, recompute the Tesla additive checksum and 4-bit counter, then put one frame
-back on the bus. Nothing is ever synthesised from a guessed payload.
+### 板 1（ESP32-S3-CAN-2CH）
 
-```mermaid
-flowchart LR
-  subgraph CAR["Vehicle"]
-    CH["Chassis CAN<br/>X179-13 / 14"]
-    BD["Body CAN<br/>X179-9 / 10"]
-  end
-  subgraph T2["T2CAN"]
-    B["CAN B · TWAI<br/>Chassis"]
-    A["CAN A · XL2515<br/>Body"]
-    L["Feature logic<br/>freshness · epoch · template"]
-    W["Web / Wi-Fi / OTA"]
-  end
-  CH <--> B
-  BD <--> A
-  B --> L
-  A --> L
-  L --> B
-  L --> A
-  W --- L
+- X179 **13/14（Chassis）** → `CAN_1`（TWAI，GPIO 15/16）
+- X179 **9/10（Body）** → `CAN_2`（XL2515，SPI）
+
+完整针脚表见 [docs/WIRING_X179.md](docs/WIRING_X179.md)。
+**接之前请用万用表实测**——X179 至少有 4 种电气变体（20/26 针、post-SOP10、X177），
+照抄别人的针脚表可能接错总线。
+
+---
+
+## 刷机
+
+```
+flashing\FLASH-WS2CH.bat COM3       # 板 1
+flashing\FLASH-RS485CAN.bat COM3    # 板 2（自带分区表读取与校验闸门）
 ```
 
-**Which bus a feature uses**
+两个脚本都只写 **app0 分区（0x10000）**，不动 bootloader / partitions / NVS——
+车型、拓扑、危险区开关全部保留。
 
-| Feature | Bus | Key frame | Direction |
-|---|---|---|---|
-| R79 / Summon unlock | B | `0x3FD` mux1 | read → modify → send |
-| TLSSC Restore | YL, S/X: **A**; 3/Y: **B** | `0x331` | read → modify → send |
-| 0x331 no-reboot replay | B (Body + Chassis only) | `0x331` | proactive send |
-| TLSSC cruise bit | B | `0x3FD` mux0 | read → modify → send |
-| NAG torque method | A (Party) | `0x370`, `0x257`, `0x399` | read → modify → send |
-| NAG TSL9 / ISA | YL: A `0x399`; legacy 3/Y: A `0x39B`; standard: B `0x399` | `0x399` / `0x39B` | read → modify → send |
-| Auto blinker | YL: A `0x24A` → B `0x249`; standard: A `0x249` | `0x24A` / `0x249` | read → send |
-| Lane change (ALC / ULC) | B (Model S: A `0x3E8`) | `0x3F8` | read → modify → send |
-| Continuous AP | B + gesture bus | `0x399`, `0x3C2` | latch last valid state |
-| Country override | follows source bus | `0x238`, `0x7FF` | read → write back |
-| Battery preheat | reads both, writes per model | reads `0x201/0x3A1/0x321`; writes `0x082`/`0x347` | read + send |
-| Vision speed limit | B | `0x3FD` mux1 | read → modify → send |
-| S3XY BLE | none (converted to CAN) | generates `0x249` / `0x3C2` | BLE → CAN |
-| Capture / diagnostics | A + B | all frames | read only |
+> **板 2 第一次刷之前必须先读它自己的分区表。**
+> `FLASH-RS485CAN.bat` 会先读回 `0x8000`、用 `tools/verify_partition.py` 校验
+> `app0` 是否在 `0x10000` 且 ≥ 1.82 MB，**不通过就自动中止**。
+> RS485-CAN 属于微雪另一条产品线，分区表不一定和 2CH 板一样。
 
-**Recovery rules.** A heartbeat older than 3 s restarts the CAN subsystem; both buses silent for
-5 s means the car is asleep and the module waits instead of reporting a fault; a single silent bus
-is reinitialised with a 10 s cooldown; bus-off (TWAI `BUS_OFF` / XL2515 TXBO) is recovered and
-counted in NVS. Bus-off, re-init and maintenance all advance the epoch, which invalidates old
-decisions automatically.
+### 面板设置
 
-**Power-on, sleep and 0x331 replay.** With a valid profile the module resets the XL2515 over SPI,
-starts TWAI at 500 kbit/s, then runs `canA` → `canB` → `canSup` → `web`. A new image must survive
-30 s with CAN and web both initialised before the bootloader confirms it. The replay window opens
-for 60 s at power-on (10 Hz), re-arms after a sleep/wake, and yields as soon as the car sends its
-own fresh `0x331` within 2 s.
+- **板 2**：设置 → 接线 → 拓扑 → **Party only**
+- **板 1**：设置 → 接线 → 拓扑 → **Body + Chassis**
+- 板 2 的「单 CAN 模式」开关不可用（本板根本没有 CAN A，接口返回 409）
+- 板 1 若之前开着「单 CAN 模式」，**关掉再重启**即可恢复双 CAN，不需要重刷固件
 
-**Wi-Fi.** One radio, so AP and uplink share a channel: the AP comes up first on a fixed channel,
-the uplink joins on the same channel, and scanning uses 40 ms slices so the phone viewing the
-console is never dropped. The hotspot name is always `T2CAN-XXXX`; when it is parked it reopens
-every 20 s. Firmware update has two gates — a 30 s survival check plus completed CAN and web init,
-otherwise the bootloader rolls back.
+---
 
-## Install
+## 编译
 
-Six steps, no car disassembly, no wire cutting.
-
-| You need | Notes |
-|---|---|
-| Board | Waveshare ESP32-S3-CAN-2CH or -2CH-U (the only supported board) |
-| Cable | USB-C **data** cable (charge-only cables cannot be detected) |
-| Browser | Chrome or Edge (Web Serial) |
-| Connector | X179 `1042620-02-A` housing + `1099529-00-A` terminals, or a ready-made harness |
-
-1. Open the [web installer](https://halfbilt.github.io/t2can-waveshare-2ch/) in Chrome or Edge.
-2. Plug in USB-C, hold **BOOT**, tap **RST**, release BOOT — the board enters download mode.
-3. Click *Connect* and pick the port (`COMx`, `cu.usbmodem*`, `/dev/ttyUSB*`).
-4. Choose Chinese or English firmware.
-5. Click *Install* and wait for 100%. Do not unplug.
-6. The board reboots; join `T2CAN-XXXX` and the console opens automatically at
-   `http://192.168.4.1`.
-
-Command-line full image, if the browser flasher fails:
-
-```bash
-esptool.py --chip esp32s3 -p <COM> write_flash 0x0 T2CAN-ws2ch-v3.30.3-ws2ch.10-en.factory.bin
-```
-
-Flashing wipes NVS: vehicle profile, Wi-Fi and S3XY pairing must be set again.
-
-## Wiring · Model Y X179
-
-EAP-class features need only four wires:
-
-| Signal | X179 pin | Board terminal |
-|---|---:|---|
-| Chassis CAN H | 13 | `CAN_1` · H |
-| Chassis CAN L | 14 | `CAN_1` · L |
-| Body CAN H | 9 | `CAN_2` · H |
-| Body CAN L | 10 | `CAN_2` · L |
-
-Party CAN (2/3) is not connected for this topology. `X179-1` is not 12 V, `X179-20` must not be
-tied to module logic ground, and the 120 Ω terminators stay unpopulated for a mid-bus tap. Full
-detail: [docs/WIRING_X179.md](docs/WIRING_X179.md).
-
-## First run
-
-1. Join `T2CAN-XXXX` and open the console.
-2. Pick the car model, pick *Body + Chassis*, save and restart.
-3. On the car, confirm `CAN A RUNNING · BODY` and `CAN B RUNNING · CHASSIS`.
-4. For internet access, open *Settings → Wireless* and enter the car hotspot or home 2.4 GHz
-   network; the module remembers it and joins automatically after every boot.
-5. For no-reboot behaviour, enable **TLSSC Restore** and **Banned Car · 0x331 no-reboot**, then
-   drive once so the car itself sends `0x331` and the payload is cached.
-
-## Updates
-
-Dashboard → Firmware Update → upload `...-en.app.bin`. A new image must survive 30 s or the
-bootloader rolls back. SHA-256 for every artifact is in `dist/manifest.json`.
-
-The in-firmware *Check for updates* only follows GitHub **full releases**. Builds the maintainer
-has verified on a real car are promoted to full releases; anything unverified ships as a
-**pre-release** and is never pushed to your device automatically.
-
-## Troubleshooting
-
-| Symptom | Fix |
-|---|---|
-| Installer cannot see a port | Try another data cable; hold BOOT and tap RST; install the CP210x/USB-JTAG driver |
-| Reboots after flashing | Reflash the full `factory.bin` at `0x0`, not only the app image |
-| `T2CAN-XXXX` not visible | Wait 10 s for the AP self-heal to rebuild it; otherwise reflash over USB |
-| Console opens but CAN is not LIVE | Check `CAN_1`/`CAN_2` are not swapped, terminators, X179 pins |
-| Car needs a restart every drive | Confirm TLSSC Restore is on, see [0x331 no-reboot](NO_REBOOT.md) |
-
-## Build
+需要 Arduino CLI 1.5+、`esp32:esp32@3.3.12`、`autowp-mcp2515@1.3.1`、Python 3 + zopfli。
+详见 [docs/BUILD.md](docs/BUILD.md)。
 
 ```powershell
-powershell -File Compile-T2CAN-Variants.ps1 -ArduinoCli <arduino-cli.exe> -Python <python.exe>
+# 板 2：单总线 Party
+.\Compile-T2CAN-Variants.ps1 -ProjectPath . -Board rs485can
+
+# 板 1：双 CAN
+.\Compile-T2CAN-Variants.ps1 -ProjectPath . -Board ws2ch
 ```
 
-Or the release script, which also checks image size, `esptool image-info` segments and feature
-markers:
+脚本会依次编译英文与中文界面，把最终产物写进 `Final-Build/`。
+
+### 测试
 
 ```powershell
-python tools/release.py --arduino-cli <arduino-cli.exe> --esptool <esptool.exe> --boot-app0 <core>/tools/partitions/boot_app0.bin
+python device_read/run_tests.py .        # 或等价的仓库测试入口
 ```
 
-Requires Arduino CLI 1.5+, `esp32:esp32@3.3.12`, `autowp-mcp2515@1.3.1`, Python 3 with `zopfli`.
-Details: [docs/BUILD.md](docs/BUILD.md).
+仓库测试套件共 205 个用例。**本机没有 C++ 编译器时**，所有 C++ host 用例会因
+`FileNotFoundError` 失败——这是环境限制，不是代码问题，判定回归必须与基线做
+**集合比对**（本次改动：基线 204/46/158 → 205/47/158，零新增失败）。
 
-## Credits & license
+新增 `tests/test_party_only_topology_static.py` 直接从 `vehicle_profile.h`
+**解析真实角色表**再算真值表，覆盖角色表、拓扑族、板级能力集门控、
+PARTY_ONLY 下 Chassis/Body 系功能全 false、板 1 老拓扑行为不变。
+
+---
+
+## 仓库结构
+
+```
+T2CAN-Universal-v3.30.3-LP_YL.ino   主 sketch
+pin_config.h                        板型选择 / CAN 控制器能力集 / 引脚
+vehicle_profile.h                   拓扑角色表（唯一真值源）+ 板级门控
+can_core.h / can_runtime.h          NAG 引擎（槽位参数化）与 CAN 运行时
+vehicle_logic.h / web_api.h         功能门控与 Web API
+dashboard_source.html               英文面板源码
+zh-CN/                              中文面板源码
+flashing/                           刷机脚本与分区表校验工具
+docs/                               接线、构建、变更记录、双板方案与实现规格
+tests/                              测试套件
+tools/                              面板构建、发布等工具
+```
+
+---
+
+## 与上游的关系
+
+本仓库**基于**以下 GPL-3.0 项目，在其之上增加了双板拓扑驱动重构：
+
+- [HalfBilt/t2can-waveshare-2ch](https://github.com/HalfBilt/t2can-waveshare-2ch) —— 本仓库的直接来源（单板双 CAN 版）
+- [06066060606060/t2can-universal-unlock](https://github.com/06066060606060/t2can-universal-unlock) v3.30.3 (commit `7463e08`) —— 基础上游
+- [baicyber/t2can-no-reboot](https://github.com/baicyber/t2can-no-reboot) —— 0x331 免重启模块
+- [YemaoLuo/t2can-universal-unlock](https://github.com/YemaoLuo/t2can-universal-unlock) PR #34 —— Waveshare 引脚支持
+- 硬件：[waveshareteam/ESP32-S3-CAN-2CH](https://github.com/waveshareteam/ESP32-S3-CAN-2CH)
+
+上游单板项目的完整说明保留在
+[README.upstream.md](README.upstream.md)（另有 [English](README.upstream.en.md) ·
+[Français](README.upstream.fr.md) · [中文](README.upstream.zh-CN.md)）。
+
+### Credits & license
 
 - Upstream: [06066060606060/t2can-universal-unlock](https://github.com/06066060606060/t2can-universal-unlock) (GPL-3.0)
 - No-reboot: [baicyber/t2can-no-reboot](https://github.com/baicyber/t2can-no-reboot)
 - Waveshare support: [YemaoLuo/t2can-universal-unlock](https://github.com/YemaoLuo/t2can-universal-unlock) PR #34
 - Hardware: [waveshareteam/ESP32-S3-CAN-2CH](https://github.com/waveshareteam/ESP32-S3-CAN-2CH)
 
-Distributed under GPL-3.0; upstream `LICENSE.txt` and notices are kept.
+**Distributed under GPL-3.0; upstream `LICENSE.txt` and notices are kept.**
+本仓库为上游 GPL-3.0 作品的衍生作品，同样按 GPL-3.0 分发。
+
+---
 
 ## Disclaimer and scope
 
@@ -232,15 +213,20 @@ closed course, a test bench, or your own car. Source, firmware, docs and the ins
   or support bypassing manufacturer security, paid feature licensing, regional restrictions or
   regulation, and no unlocking service is offered.
 - **You own the risk.** Driver assistance and vehicle control are safety-critical. Any non-OEM
-  frame injection can drive a system into a state the manufacturer never validated. Accidents,
-  injury, damage, voided warranty, inspection and insurance consequences are yours.
-- **You own compliance.** Local law, radio and EMC rules, and the manufacturer's service and
-  warranty terms are your responsibility. Nothing here is legal advice.
-- **No liability.** To the maximum extent permitted by law, authors and contributors accept no
-  liability for any direct or indirect damage. Back up partitions and NVS, and confirm you can
-  roll back, before flashing.
-- **Trademarks.** Tesla, Model 3/Y/S/X, Autopilot and FSD belong to their owners. This project is
-  not affiliated with, authorised or endorsed by Tesla, Inc.
+  firmware that injects CAN frames can leave the car in an unexpected state. You are responsible
+  for every frame your installation puts on the bus.
+- **Never operate the console while driving.** Not the panel, not the USB logger, not the
+  terminal.
 
-Rights holders who believe content here infringes their rights may open an issue; it will be
-reviewed and acted on promptly.
+上游单板项目的完整免责条款见 [README.upstream.md](README.upstream.md#disclaimer-and-scope)。
+
+---
+
+## 已知未决问题
+
+`0x370` / `0x399` 属于哪条总线，目前**没有实车判定**（本项目文档写 Party，
+社区资料有写 Chassis 的）。这直接决定板 2 有没有可用功能：
+若 0x370 实际在 Chassis，板 2 就没有功能。
+
+判定办法：板 1 切回双 CAN 后，用 `driver_monitor_capture` 让 CAN A / CAN B 同时监听，
+看 `0x370` 出现在哪一路。
