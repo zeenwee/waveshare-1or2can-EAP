@@ -2,6 +2,37 @@
 
 > Repository: <https://github.com/zeenwee/waveshare-1or2can-EAP>
 
+## ⚡ Firmware currently flashed on the board (flashed 2026-12-01)
+
+| Item | Value |
+|---|---|
+| File | [`firmware/single-can/firmware/T2CAN-ws2ch-v3.30.3-ws2ch.11-singlcan-zh.app.bin`](firmware/single-can/firmware/T2CAN-ws2ch-v3.30.3-ws2ch.11-singlcan-zh.app.bin) |
+| Version | `v3.30.3-ws2ch.11-singlcan` (**Chinese UI**; the `-en` build sits in the same directory) |
+| Size / SHA-256 | 1,822,736 bytes / `d33b50feeccb2676dddaee2ba479f85b00978685509c019bab7841f21833d587` |
+| Write target | app0 `0x10000` (bootloader / partitions / NVS untouched — vehicle profile and danger-zone switches survive) |
+| Flash record | 2026-12-01 20:28, COM3, board MAC `c4:9e:7e:0f:c0:b0` (ESP32-S3 rev v0.2) |
+| Read-back verify | `Verification successful (digest matched)` ✅ |
+
+**What it is**: a **single-CAN firmware** running on the Waveshare `ESP32-S3-CAN-2CH` (dual-CAN
+hardware) — on your Model Y Legacy the X179 **9/10 (Body CAN) pins are empty**, and this build
+treats CAN A as a **legitimate absence** rather than a fault (panel shows CAN A `ABSENT`,
+`canAAbsent: true`), so the **11–15 second hard-reboot storm is gone** (measured baseline: the
+faulty build rebooted 16 times in 176 seconds).
+
+**Masking 9/10 and switching back**:
+
+- Panel → Settings → Wiring → **single CAN mode · CAN A absent** (on by default) = mask 9/10,
+  Chassis 13/14 only
+- Move `CAN_2` to X179 **2/3 (Party)**, turn the single-CAN mode off and set the topology to
+  `PARTY + CHASSIS`, and torque NAG plus TSL9 NAG come back — **no reflash needed**
+- To reflash, use [`firmware/single-can/FLASH-SingleCAN.bat`](firmware/single-can/FLASH-SingleCAN.bat)
+  (or upload the .bin through the panel's OTA)
+
+> Release download: [`v3.30.3-ws2ch.11-singlcan`](https://github.com/zeenwee/waveshare-1or2can-EAP/releases/tag/v3.30.3-ws2ch.11-singlcan)
+> Wiring diagram, feature matrix, the 0x331 safety fixes and the three-stage on-car validation
+> checklist are in [`firmware/single-can/README-SingleCAN.md`](firmware/single-can/README-SingleCAN.md).
+
+---
 **One source tree that supports both single-CAN and dual-CAN configurations** — one board in
 single-channel or dual-channel mode; add a second board and you cover all three CAN buses of a
 Tesla Model 3/Y (X179).

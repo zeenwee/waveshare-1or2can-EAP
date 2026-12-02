@@ -2,6 +2,35 @@
 
 > 仓库地址：<https://github.com/zeenwee/waveshare-1or2can-EAP>
 
+## ⚡ 当前板上实刷的固件（2026-12-01 刷入）
+
+| 项 | 值 |
+|---|---|
+| 文件 | [`firmware/single-can/firmware/T2CAN-ws2ch-v3.30.3-ws2ch.11-singlcan-zh.app.bin`](firmware/single-can/firmware/T2CAN-ws2ch-v3.30.3-ws2ch.11-singlcan-zh.app.bin) |
+| 版本 | `v3.30.3-ws2ch.11-singlcan`（**中文界面**；英文版 `-en` 同目录） |
+| 大小 / SHA-256 | 1,822,736 字节 / `d33b50feeccb2676dddaee2ba479f85b00978685509c019bab7841f21833d587` |
+| 写入地址 | app0 `0x10000`（bootloader / partitions / NVS 不动，车型与危险区开关全部保留） |
+| 刷入记录 | 2026-12-01 20:28，COM3，板子 MAC `c4:9e:7e:0f:c0:b0`（ESP32-S3 rev v0.2） |
+| 回读校验 | `Verification successful (digest matched)` ✅ |
+
+**它是什么**：跑在微雪 `ESP32-S3-CAN-2CH`（双 CAN 硬件）上的**单 CAN 固件**——
+你这台 Model Y Legacy 的 X179 上 **9/10（Body CAN）是空脚**，这份固件把 CAN A 当作
+「合法缺席」而不是故障（面板 CAN A 徽章 `ABSENT`、`canAAbsent: true`），
+因此**不再出现每 11~15 秒一次硬重启**（实测对照：故障版 176 秒内 +16 次）。
+
+**屏蔽 9/10 与换回来的方式**：
+
+- 面板 → 设置 → 接线 → **单 CAN 模式 · CAN A 缺席**（默认开）= 屏蔽 9/10，只跑 13/14 Chassis
+- 把 `CAN_2` 挪到 X179 **2/3（Party）**，在面板关掉「单 CAN 模式」、拓扑切成 `PARTY + CHASSIS`，
+  扭矩 NAG 和 TSL9 NAG 就一起拿回来 —— **不需要重刷固件**
+- 重刷用 [`firmware/single-can/FLASH-SingleCAN.bat`](firmware/single-can/FLASH-SingleCAN.bat)
+  （或面板 OTA 选上面的 .bin）
+
+> Release 下载：[`v3.30.3-ws2ch.11-singlcan`](https://github.com/zeenwee/waveshare-1or2can-EAP/releases/tag/v3.30.3-ws2ch.11-singlcan)
+> 接线图、功能矩阵、0x331 安全修复与上车三阶段验收步骤见
+> [`firmware/single-can/README-SingleCAN.md`](firmware/single-can/README-SingleCAN.md)。
+
+---
 **同一套源码，同时兼容「单 CAN」和「双 CAN」两种配置**——一块板单通道、双通道都能跑；
 再配第二块板，就能把 Tesla Model 3/Y（X179）的三对 CAN 总线全部接上。
 
