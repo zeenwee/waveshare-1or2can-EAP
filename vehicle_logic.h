@@ -5242,6 +5242,11 @@ static bool featureBoolPersist(const char *key, bool enabled) {
 // 单 CAN 模式开关。生效需要整机重启：CAN A 的采集任务是否存在、
 // 监督器是否进入冷启动重试，都在上电时决定。调用方负责重启。
 static bool canAAbsentApply(bool absent) {
+#if !MCP2515_PRESENT
+  // 本板没有 MCP2515：CAN A 永远缺席，不允许把缺席标记关掉
+  // （关掉会让固件去初始化一颗不存在的芯片，然后进入重启循环）。
+  if (!absent) return false;
+#endif
   if (!canTxBarrierMutex ||
       xSemaphoreTake(canTxBarrierMutex, portMAX_DELAY) != pdTRUE) return false;
   const bool saved = featureBoolPersist("canAAbsent", absent);
@@ -5317,11 +5322,15 @@ static void featureCfgLoad() {
         "tsl9RsInt", AP_RIGHT_SCROLL_DEFAULT_INTERVAL_S_PURE);
     // 单 CAN 模式：CAN A 物理缺席。键缺失时默认开启 —— 本固件包就是单 CAN 专用包。
     // 改接线到 Party 之后，在面板上关掉这个开关即可恢复 CAN A。
+    // 没有 MCP2515 的板型（ESP32-S3-RS485-CAN）永远缺席，不能被开关关掉。
     const bool persistedCanAAbsent = prefs.getBool("canAAbsent", true);
     featureCfgReadOk = prefs.ok();
     prefs.end();
     if (!featureCfgReadOk) return;
-    canAAbsent = persistedCanAAbsent;
+    // 单 CAN 模式：CAN A 物理缺席。键缺失时默认开启 —— 本固件包就是单 CAN 专用包。
+    // 改接线到 Party 之后，在面板上关掉这个开关即可恢复 CAN A。
+    // 没有 MCP2515 的板型（ESP32-S3-RS485-CAN）永远缺席，不能被开关关掉。
+    canAAbsent = MCP2515_PRESENT ? persistedCanAAbsent : true;
     bannedCar = storedBanned;
     portENTER_CRITICAL(&fsdLabMux);
     fsdLabSignals[0].enabled = storedFsdVisual <= 3u && (storedFsdVisual & 1u);

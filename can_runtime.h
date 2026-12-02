@@ -660,6 +660,9 @@ static void canTaskTwai(void* arg) {
       // Only standard 11-bit DATA frames may reach Tesla decoders or TX paths.
       if (!canUsbPassive() && !f.extd && !f.rtr) {
         canTxMarkFresh(CAN_TX_FRESH_VH);
+        // Party traffic on the TWAI slot: the single-bus Party layout runs the
+        // NAG engine from CAN B instead of CAN A.
+        if (activeCanBIsParty()) nagProcessTwaiFrame(f);
         bootCaptureObserveVhFrame(f.identifier, f.data_length_code);
         researchCaptureObserveVh((uint16_t)f.identifier, f.data_length_code, f.data);
         driverMonitorCaptureObserve(DRIVER_MONITOR_BUS_B, (uint16_t)f.identifier, f.data_length_code, f.data);
@@ -777,7 +780,10 @@ static void canTaskTwai(void* arg) {
     // 注入）实际只要求 CAN B 有活帧，与 tlssc_replay 的 VH-only 屏障一致。
     // canTxMarkFresh 内部有原子快速路径，已置位时几乎零开销；
     // 每次恢复失效屏障后，下一轮服务会重新补上这一位。
-    if (activeCanAAbsent()) canTxMarkFresh(CAN_TX_FRESH_PARTY);
+    //
+    // 只有本板真的带 MCP2515 时才需要这个补偿：单总线 Party 板根本没有
+    // CAN A，它不代标任何位，于是要求两路都新鲜的注入会被正确挡住。
+    if (activeCanAAbsent() && MCP2515_PRESENT) canTxMarkFresh(CAN_TX_FRESH_PARTY);
     tlsNrTick();
     refreshSummonState();
     driverWindowLabServiceTick();
@@ -960,6 +966,7 @@ static void requestCanSubsystemRestart(uint8_t reason, uint8_t diagReason) {
 // mcpReady 保持 false：所有走 CAN A 的注入路径自动被挡住。
 static bool mcpParkForAbsentBus() {
   mcpReady = false;
+#if MCP2515_PRESENT
   const MCP2515::ERROR resetErr = Can_A.reset();
   delay(2);
   mcpState = 0;
@@ -969,6 +976,14 @@ static bool mcpParkForAbsentBus() {
   }
   T2CAN_SERIAL_PRINTLN("[CAN A] absent-bus mode: MCP2515 parked, CAN A silent");
   return true;
+#else
+  // This board has no SPI CAN controller at all (Waveshare ESP32-S3-RS485-CAN):
+  // there is nothing to park and nothing that could drive a bus. CAN A is
+  // absent by construction, not by wiring.
+  mcpState = 0;
+  T2CAN_SERIAL_PRINTLN("[CAN A] no SPI CAN controller on this board: CAN A absent by construction");
+  return true;
+#endif
 }
 
 static bool recoveryMcpColdInit() {
@@ -996,11 +1011,16 @@ static bool recoveryMcpColdInit() {
 #endif
   // No reset pin: mcpInitChecked() performs the SPI reset instead.
 
+#if MCP2515_PRESENT
   SPI.begin(MCP2515_SCLK, MCP2515_MISO, MCP2515_MOSI, MCP2515_CS);
   mcpSpiStarted = true;
   delay(20);
 
   return mcpInitChecked();
+#else
+  // No SPI CAN controller on this board: CAN A cannot become ready.
+  return false;
+#endif
 }
 
 static bool recoveryTwaiInstallFresh() {
@@ -1133,7 +1153,7 @@ static bool prepareCanForMaintenance() {
 #if MCP2515_RST >= 0
   pinMode(MCP2515_RST, OUTPUT);
   digitalWrite(MCP2515_RST, LOW);
-#else
+#elif MCP2515_PRESENT
   // No reset pin: the SPI reset leaves the XL2515 in Configuration mode, off
   // the bus with its TX buffers discarded - the same inactive hold as a
   // hardware reset. Without this the controller keeps listening/driving

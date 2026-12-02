@@ -4,6 +4,8 @@ param(
     [string]$ArduinoCli = 'arduino-cli',
     [string]$Python = 'python',
     [string]$OutputRoot = '',
+    [ValidateSet('ws2ch', 'rs485can')]
+    [string]$Board = 'ws2ch',
     [switch]$DryRun,
     [switch]$PrepareOnly
 )
@@ -46,14 +48,28 @@ $firmwareName = $sketchFiles[0].BaseName
 # Exact menu settings from the ESP32S3 Dev Module screenshot. Unspecified
 # options (CPU, flash mode and PSRAM) retain the installed board defaults.
 $options = 'FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,USBMode=hwcdc,CDCOnBoot=cdc,DFUOnBoot=default,MSCOnBoot=default,DebugLevel=none,EraseFlash=none,EventsCore=1,LoopCore=1,JTAGAdapter=default,UploadMode=default'
-# Waveshare ESP32-S3-CAN-2CH / -2CH-U: ESP32-S3R8 (16 MB flash + 8 MB octal
-# PSRAM). PSRAM=opi must be explicit or the board menu default (quad) breaks.
+# Both Waveshare targets are ESP32-S3R8 (16 MB flash + 8 MB octal PSRAM).
+# PSRAM=opi must be explicit or the board menu default (quad) breaks.
 # This build is Waveshare-only; there is no T-2CAN target in this repository.
 $options += ',PSRAM=opi'
-$extraFlags = '-DBOARD_WAVESHARE_S3_CAN_2CH -DHTTP_MAX_SEND_WAIT=1500 -DHTTP_MAX_CLOSE_WAIT=1500 -DHTTP_MAX_DATA_WAIT=4000'
-$boardSuffix = '.ws2ch'
+$commonFlags = '-DHTTP_MAX_SEND_WAIT=1500 -DHTTP_MAX_CLOSE_WAIT=1500 -DHTTP_MAX_DATA_WAIT=4000'
+if ($Board -eq 'rs485can') {
+    # Waveshare ESP32-S3-RS485-CAN: single CAN terminal on the ESP32-S3 built-in
+    # TWAI (GPIO 15/16). No MCP2515, so the firmware runs the single-bus Party
+    # topology.
+    $extraFlags = "-DBOARD_WAVESHARE_S3_RS485_CAN $commonFlags"
+    $boardSuffix = '.wsrs485'
+    $boardLabel = 'Waveshare ESP32-S3-RS485-CAN (single-bus Party)'
+    $runLabel = 'wsrs485'
+} else {
+    # Waveshare ESP32-S3-CAN-2CH / -2CH-U: TWAI on CAN_1 + XL2515 on CAN_2.
+    $extraFlags = "-DBOARD_WAVESHARE_S3_CAN_2CH $commonFlags"
+    $boardSuffix = '.ws2ch'
+    $boardLabel = 'Waveshare ESP32-S3-CAN-2CH (dual CAN)'
+    $runLabel = 'ws2ch'
+}
 $fqbn = "esp32:esp32:esp32s3:$options"
-$runRoot = Join-Path $output ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-ws2ch-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+$runRoot = Join-Path $output ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $runLabel + '-' + [guid]::NewGuid().ToString('N').Substring(0,8))
 $failed = @()
 
 # Python receives paths as arguments, never as executable source substitutions.
@@ -85,7 +101,7 @@ print(staged)
 '@
 
 Write-Host "Project: $sketch"
-Write-Host "Board:  Waveshare ESP32-S3-CAN-2CH (Waveshare-2CH target only)"
+Write-Host "Board:  $boardLabel"
 Write-Host "FQBN:   $fqbn"
 foreach ($language in @('en', 'zh-CN')) {
     $destination = Join-Path $runRoot $language

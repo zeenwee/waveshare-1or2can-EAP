@@ -1,4 +1,6 @@
-// T2CAN Universal v3.30.0 - Model 3/Y / Model YL firmware
+// T2CAN Universal v3.30.3-ws2ch.11 - Model 3/Y / Model YL firmware
+// Dual-board build: the same source produces the Waveshare ESP32-S3-CAN-2CH
+// (dual CAN) and the Waveshare ESP32-S3-RS485-CAN (single-bus Party) image.
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -70,7 +72,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.30.3-ws2ch.10"
+#define FW_VERSION "v3.30.3-ws2ch.11"
 
 #include "continuous_ap_fsm_pure.h"
 #include "ota_rollback.h"
@@ -265,6 +267,7 @@ void setup() {
   T2CAN_SERIAL_PRINTLN("Driver-wake power detected. Starting CAN init immediately...");
 
   // ══ Init CAN A (MCP2515) ══
+#if MCP2515_PRESENT
   T2CAN_SERIAL_PRINTLN("[CAN A] Initializing MCP2515...");
 #if MCP2515_RST >= 0
   pinMode(MCP2515_RST, OUTPUT);
@@ -280,6 +283,7 @@ void setup() {
 
   SPI.begin(MCP2515_SCLK, MCP2515_MISO, MCP2515_MOSI, MCP2515_CS);
   mcpSpiStarted = true;
+#endif
 
   if (activeCanAAbsent()) {
     // 单 CAN 模式：CAN A（丝印 CAN_2）物理缺席。MCP2515 只做 SPI reset，

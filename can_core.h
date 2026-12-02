@@ -1791,8 +1791,17 @@ static bool nagProcessTsl9Twai399(const twai_message_t &src) {
 }
 
 // ── Nag process frame from MCP2515 ──
+//
+// Section marker kept verbatim: contract tests use it to delimit the NAG
+// frame-processing block.
+//
+// The Party wire is not always on CAN A: the dual-CAN board carries Party on
+// CAN A (MCP2515 / XL2515), the single-bus Party board carries it on CAN B
+// (TWAI). The engine is slot-parameterized so both boards run the same NAG
+// logic and only the transport differs.
+enum NagPartySlot : uint8_t { NAG_PARTY_SLOT_A = 0, NAG_PARTY_SLOT_B = 1 };
 
-static void nagProcessMcpFrame(const struct can_frame& rxf) {
+static void nagProcessPartyFrame(const struct can_frame& rxf, NagPartySlot slot) {
   // Defense in depth: never let extended or RTR frames alias a standard
   // Tesla ID and reach status parsing or an actuation path.
   if ((rxf.can_id & 0xC0000000UL) != 0) return;
@@ -1800,13 +1809,13 @@ static void nagProcessMcpFrame(const struct can_frame& rxf) {
   const uint8_t dlc = rxf.can_dlc;
   if (dlc < 1) return;
 
-  (void)nagProcessTsl9Mcp(rxf);
+  if (slot == NAG_PARTY_SLOT_A) (void)nagProcessTsl9Mcp(rxf);
 
   const bool ylProfile = activeProfileUsesYlTopology();
   // Model Y L reads DAS/Summon status on CAN A / Party. Standard 3/Y
   // receives the corresponding status from Chassis CAN B regardless of whether
   // CAN A is configured as Body or Party, so only YL runs these handlers here.
-  if (ylProfile) {
+  if (slot == NAG_PARTY_SLOT_A && ylProfile) {
     switch (id) {
       case 280:
         if (activeProfileIsModelS2017() ? dlc == 6u : dlc >= 7u)
@@ -1833,10 +1842,14 @@ static void nagProcessMcpFrame(const struct can_frame& rxf) {
   if (id != speedId && id != targetId && id != apStateId && id != steeringId) return;
 
   if (id == speedId) nagUpdateVehicleSpeed(rxf.data, dlc);
-  // YL's proven Party layout exposes the legacy 0x399 context used by these
-  // diagnostics. Standard Party+Chassis authorizes NAG from Chassis CAN B
-  // 0x399 instead; do not misparse a Party frame with the same numeric ID.
-  if (ylProfile && id == apStateId) nagUpdateApState(rxf.data, dlc);
+  // The DAS_status context frame that authorizes NAG lives on the Party wire
+  // for Model Y L and for the single-bus Party layout. The Standard
+  // Party+Chassis layout authorizes NAG from Chassis CAN B instead, so a
+  // Party frame with the same numeric ID must not be misparsed there.
+  const bool apStateOnThisSlot =
+      (ylProfile && slot == NAG_PARTY_SLOT_A) ||
+      (slot == NAG_PARTY_SLOT_B && activeCanBIsParty());
+  if (apStateOnThisSlot && id == apStateId) nagUpdateApState(rxf.data, dlc);
   if (id == steeringId) nagUpdateSteering(rxf.data, dlc);
 
   uint8_t methodNow;
@@ -1922,7 +1935,11 @@ static void nagProcessMcpFrame(const struct can_frame& rxf) {
 
   const uint32_t nowMs = (uint32_t)millis();
   bool bootDelayPassed = (nowMs - canInitTime) >= NAG_INJECTION_DELAY_MS;
-  bool canSeen = mcpRxCount > 1000;  // Retain the established MCP warmup threshold.
+  // Party traffic warmup. CAN A keeps the established MCP threshold; the
+  // single-bus Party layout uses the CAN B frame counter instead.
+  bool canSeen = slot == NAG_PARTY_SLOT_A
+      ? (mcpRxCount > 1000)
+      : (__atomic_load_n(&canBRxCount, __ATOMIC_RELAXED) > 1000);
   bool apValid, apActiveForNag;
   nagApGateSnapshot(apValid, apActiveForNag);
   const NagSkipReasonPure eligibility = nagEligibilityReasonPure(
@@ -2068,17 +2085,38 @@ static void nagProcessMcpFrame(const struct can_frame& rxf) {
       unsigned long t0 = micros();
       MCP2515::ERROR err = MCP2515::ERROR_OK;
       McpTxResultReason txReason = MCP_TX_INVALID_MSG;
-      const bool attempted = canTxMcpSend(&txf, txEpoch, err, &txReason);
+      bool attempted = false;
+      bool txOk = false;
+      if (slot == NAG_PARTY_SLOT_A) {
+        attempted = canTxMcpSend(&txf, txEpoch, err, &txReason);
+        txOk = attempted && err == MCP2515::ERROR_OK;
+      } else {
+        twai_message_t out = {};
+        out.identifier = txf.can_id;
+        out.data_length_code = txf.can_dlc;
+        out.flags = 0;
+        memcpy(out.data, txf.data, 8);
+        // A single-bus Party board has no second bus, so this injection only
+        // needs CAN B freshness.
+        const esp_err_t terr = canTxTwaiTransmitWithMask(&out, txEpoch, CAN_TX_FRESH_VH);
+        if (terr == ESP_ERR_INVALID_STATE) {
+          attempted = false;
+          txReason = MCP_TX_FRESH_MASK;
+        } else {
+          attempted = true;
+          txOk = (terr == ESP_OK);
+          if (!txOk) txReason = MCP_TX_SEND_ERROR;
+        }
+      }
       if (!attempted) {
         nagDiagRecordTxBlock(txReason, nowMs);
         return;
       }
-      const bool txOk = err == MCP2515::ERROR_OK;
       nagEchoLatUs = micros() - t0;
 
       if (txOk) {
-        mcpTxOk++; nagEchoCount++;
-        mcpTxFailConsecutive = 0;
+        if (slot == NAG_PARTY_SLOT_A) { mcpTxOk++; mcpTxFailConsecutive = 0; }
+        nagEchoCount++;
         nagLastInjectedHo = exactEchoMode
             ? (uint8_t)((txf.data[4] >> 6) & 0x03u)
             : (setHo ? 1 : 0);
@@ -2101,8 +2139,10 @@ static void nagProcessMcpFrame(const struct can_frame& rxf) {
         nagLastTxBlockMs = 0;
         portEXIT_CRITICAL(&nagDiagMux);
       } else {
-        mcpTxFail++;
-        if (mcpTxFailConsecutive < 255) mcpTxFailConsecutive++;
+        if (slot == NAG_PARTY_SLOT_A) {
+          mcpTxFail++;
+          if (mcpTxFailConsecutive < 255) mcpTxFailConsecutive++;
+        }
         portENTER_CRITICAL(&nagDiagMux);
         nagTxFail++;
         portEXIT_CRITICAL(&nagDiagMux);
@@ -2111,8 +2151,8 @@ static void nagProcessMcpFrame(const struct can_frame& rxf) {
         const unsigned long now = millis();
         if (now - nagLastTxFailLog >= 2000) {
           nagLastTxFailLog = now;
-          T2CAN_SERIAL_PRINTF("[NAG TX FAIL] MCP err=%d nag=%lu mcp=%lu\n",
-                        (int)err, (unsigned long)nagTxFail, (unsigned long)mcpTxFail);
+          T2CAN_SERIAL_PRINTF("[NAG TX FAIL] slot=%u err=%d nag=%lu mcp=%lu\n",
+                        (unsigned)slot, (int)err, (unsigned long)nagTxFail, (unsigned long)mcpTxFail);
         }
 #endif
       }
@@ -2120,4 +2160,19 @@ static void nagProcessMcpFrame(const struct can_frame& rxf) {
       nagDiagRecordSkip(NAG_SKIP_DECISION, nowMs);
     }
   }
+}
+
+// Party traffic on CAN A (MCP2515 / XL2515).
+static void nagProcessMcpFrame(const struct can_frame& rxf) {
+  nagProcessPartyFrame(rxf, NAG_PARTY_SLOT_A);
+}
+
+// Party traffic on CAN B (TWAI) — the single-bus Party layout.
+static void nagProcessTwaiFrame(const twai_message_t& f) {
+  if (f.extd || f.rtr) return;
+  struct can_frame cf = {};
+  cf.can_id = f.identifier;
+  cf.can_dlc = f.data_length_code > 8u ? 8u : f.data_length_code;
+  memcpy(cf.data, f.data, cf.can_dlc);
+  nagProcessPartyFrame(cf, NAG_PARTY_SLOT_B);
 }

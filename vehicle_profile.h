@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "pin_config.h"
 #include "ulc_compositor_pure.h"
 #include "tsl9_hands_on_0x399_pure.h"
 
@@ -64,7 +65,22 @@ enum VehicleCanTopology : uint8_t {
   VEHICLE_TOPOLOGY_NONE = 0,
   VEHICLE_TOPOLOGY_YL_PARTY_VH = 1,
   VEHICLE_TOPOLOGY_STANDARD_BODY_CHASSIS = 2,
-  VEHICLE_TOPOLOGY_STANDARD_PARTY_CHASSIS = 3
+  VEHICLE_TOPOLOGY_STANDARD_PARTY_CHASSIS = 3,
+  // Single-bus Party: the only present controller is TWAI (CAN B) and it
+  // carries Party. Used by boards whose CAN A slot does not exist
+  // (Waveshare ESP32-S3-RS485-CAN). CAN A has no role in this topology.
+  VEHICLE_TOPOLOGY_PARTY_ONLY = 4
+};
+
+// Which logical vehicle bus a physical CAN slot carries. This is the single
+// source of truth for "who is on which wire": every feature gate is derived
+// from a role comparison instead of a hard-coded slot name.
+enum VehicleBusRole : uint8_t {
+  VEHICLE_ROLE_NONE = 0,
+  VEHICLE_ROLE_PARTY = 1,
+  VEHICLE_ROLE_BODY = 2,
+  VEHICLE_ROLE_CHASSIS = 3,
+  VEHICLE_ROLE_VH = 4
 };
 
 enum TurnSignalVariant : uint8_t {
@@ -103,12 +119,73 @@ static inline VehicleCanTopology vehicleProfileDefaultTopology(uint8_t id) {
   return s ? s->defaultTopology : VEHICLE_TOPOLOGY_NONE;
 }
 
-static inline bool vehicleProfileTopologyValid(uint8_t id, uint8_t topology) {
+// Which CAN controllers a topology needs. A topology that needs a controller
+// the board does not have cannot be selected on that board.
+static inline uint8_t vehicleProfileTopologyControllers(uint8_t topology) {
+  switch (topology) {
+    case VEHICLE_TOPOLOGY_YL_PARTY_VH:
+    case VEHICLE_TOPOLOGY_STANDARD_BODY_CHASSIS:
+    case VEHICLE_TOPOLOGY_STANDARD_PARTY_CHASSIS:
+      return CAN_CTRL_MCP | CAN_CTRL_TWAI;
+    case VEHICLE_TOPOLOGY_PARTY_ONLY:
+      return CAN_CTRL_TWAI;
+    default:
+      return 0u;
+  }
+}
+
+// Vehicle × topology compatibility, independent of which board runs it.
+// Kept separate from vehicleProfileTopologyValid() so the role table stays a
+// pure, board-independent mapping that can be unit-tested everywhere.
+static inline bool vehicleProfileTopologySemanticValid(uint8_t id, uint8_t topology) {
   if (!vehicleProfileValid(id)) return false;
   if (vehicleProfileUsesYlTopology(id))
     return topology == VEHICLE_TOPOLOGY_YL_PARTY_VH;
   return topology == VEHICLE_TOPOLOGY_STANDARD_BODY_CHASSIS ||
-         topology == VEHICLE_TOPOLOGY_STANDARD_PARTY_CHASSIS;
+         topology == VEHICLE_TOPOLOGY_STANDARD_PARTY_CHASSIS ||
+         topology == VEHICLE_TOPOLOGY_PARTY_ONLY;
+}
+
+// A topology is valid on this board when the vehicle supports it AND the
+// board actually owns every CAN controller the topology needs.
+static inline bool vehicleProfileTopologyValid(uint8_t id, uint8_t topology) {
+  if (!vehicleProfileTopologySemanticValid(id, topology)) return false;
+  return (vehicleProfileTopologyControllers(topology) & ~BOARD_CAN_CONTROLLERS) == 0u;
+}
+
+// The role each physical slot carries under a topology. CAN A / CAN B keep
+// their physical meaning (A = MCP2515, B = TWAI); the role says what the
+// resulting wire is on the car.
+static inline VehicleBusRole vehicleProfileCanARole(uint8_t id, uint8_t topology) {
+  if (!vehicleProfileTopologySemanticValid(id, topology)) return VEHICLE_ROLE_NONE;
+  switch (topology) {
+    case VEHICLE_TOPOLOGY_YL_PARTY_VH:            return VEHICLE_ROLE_PARTY;
+    case VEHICLE_TOPOLOGY_STANDARD_BODY_CHASSIS:  return VEHICLE_ROLE_BODY;
+    case VEHICLE_TOPOLOGY_STANDARD_PARTY_CHASSIS: return VEHICLE_ROLE_PARTY;
+    case VEHICLE_TOPOLOGY_PARTY_ONLY:             return VEHICLE_ROLE_NONE;
+    default: return VEHICLE_ROLE_NONE;
+  }
+}
+
+static inline VehicleBusRole vehicleProfileCanBRole(uint8_t id, uint8_t topology) {
+  if (!vehicleProfileTopologySemanticValid(id, topology)) return VEHICLE_ROLE_NONE;
+  switch (topology) {
+    case VEHICLE_TOPOLOGY_YL_PARTY_VH:            return VEHICLE_ROLE_VH;
+    case VEHICLE_TOPOLOGY_STANDARD_BODY_CHASSIS:  return VEHICLE_ROLE_CHASSIS;
+    case VEHICLE_TOPOLOGY_STANDARD_PARTY_CHASSIS: return VEHICLE_ROLE_CHASSIS;
+    case VEHICLE_TOPOLOGY_PARTY_ONLY:             return VEHICLE_ROLE_PARTY;
+    default: return VEHICLE_ROLE_NONE;
+  }
+}
+
+// Default topology for the board that is actually flashed. A board without
+// the MCP2515 can only run the single-bus Party topology, so it must not
+// fall back to a topology that needs the controller it does not own.
+static inline VehicleCanTopology vehicleProfileDefaultTopologyForBoard(uint8_t id) {
+  if ((BOARD_CAN_CONTROLLERS & CAN_CTRL_MCP) == 0u &&
+      vehicleProfileTopologySemanticValid(id, VEHICLE_TOPOLOGY_PARTY_ONLY))
+    return VEHICLE_TOPOLOGY_PARTY_ONLY;
+  return vehicleProfileDefaultTopology(id);
 }
 
 // Compatibility helper: this is the legacy/default topology for a model, not
@@ -120,20 +197,36 @@ static inline TurnSignalVariant vehicleProfileDefaultTurn(uint8_t id) {
 }
 
 static inline bool vehicleProfileCanAIsParty(uint8_t id, uint8_t topology) {
-  return vehicleProfileTopologyValid(id, topology) &&
-         (topology == VEHICLE_TOPOLOGY_YL_PARTY_VH ||
-          topology == VEHICLE_TOPOLOGY_STANDARD_PARTY_CHASSIS);
+  return vehicleProfileCanARole(id, topology) == VEHICLE_ROLE_PARTY;
 }
 
 static inline bool vehicleProfileCanAIsBody(uint8_t id, uint8_t topology) {
-  return vehicleProfileTopologyValid(id, topology) &&
-         topology == VEHICLE_TOPOLOGY_STANDARD_BODY_CHASSIS;
+  return vehicleProfileCanARole(id, topology) == VEHICLE_ROLE_BODY;
 }
 
 static inline bool vehicleProfileCanBIsChassis(uint8_t id, uint8_t topology) {
-  return vehicleProfileTopologyValid(id, topology) &&
-         (topology == VEHICLE_TOPOLOGY_STANDARD_BODY_CHASSIS ||
-          topology == VEHICLE_TOPOLOGY_STANDARD_PARTY_CHASSIS);
+  return vehicleProfileCanBRole(id, topology) == VEHICLE_ROLE_CHASSIS;
+}
+
+// Party on the TWAI slot. The single-bus Party topology (PARTY_ONLY) puts the
+// Party wire on CAN B, because CAN A does not exist on boards that use it.
+static inline bool vehicleProfileCanBIsParty(uint8_t id, uint8_t topology) {
+  return vehicleProfileCanBRole(id, topology) == VEHICLE_ROLE_PARTY;
+}
+
+// Party is reachable on either slot.
+static inline bool vehicleProfileHasParty(uint8_t id, uint8_t topology) {
+  return vehicleProfileCanAIsParty(id, topology) ||
+         vehicleProfileCanBIsParty(id, topology);
+}
+
+// CAN B carries a Chassis-like bus: Chassis on the Standard layouts, the
+// Model Y L Vehicle/Body "VH" wire on the YL layout. Every feature that
+// injects on the chassis bus (EU Unlock, R79, ULC 0x3F8, TLSSC restore)
+// needs this.
+static inline bool vehicleProfileChassisLikeOnCanB(uint8_t id, uint8_t topology) {
+  const VehicleBusRole role = vehicleProfileCanBRole(id, topology);
+  return role == VEHICLE_ROLE_CHASSIS || role == VEHICLE_ROLE_VH;
 }
 
 static inline bool vehicleProfileTsl9InputSupported(uint8_t id, uint8_t topology) {
@@ -149,14 +242,20 @@ static inline bool vehicleProfileTsl9InputOnBodyCanA(uint8_t id,
 }
 
 static inline bool vehicleProfileNagTorqueSupported(uint8_t id, uint8_t topology) {
-  return vehicleProfileCanAIsParty(id, topology);
+  // Party can sit on either slot: CAN A on the dual-CAN board, CAN B on the
+  // single-bus Party topology.
+  return vehicleProfileHasParty(id, topology);
 }
 
 // ISA owns a fixed DAS_status route independent of Nag method and Legacy route.
 // YL uses Party CAN A; every valid Standard topology exposes Chassis CAN B.
 static inline bool vehicleProfileIsaSuppressionSupported(uint8_t id,
                                                           uint8_t topology) {
-  return vehicleProfileTopologyValid(id, topology);
+  if (!vehicleProfileTopologyValid(id, topology)) return false;
+  // Model Y L injects on Party CAN A; every Standard layout injects on
+  // Chassis CAN B. A Party-only board has neither of those routes.
+  if (vehicleProfileUsesYlTopology(id)) return vehicleProfileCanAIsParty(id, topology);
+  return vehicleProfileCanBIsChassis(id, topology);
 }
 
 static inline bool vehicleProfileNagTsl9Supported(uint8_t id, uint8_t topology) {
@@ -169,8 +268,10 @@ static inline bool vehicleProfileNagTsl9Supported(uint8_t id, uint8_t topology) 
 // 0x399 transports.
 // An explicit Legacy-user selection; no automatic FSD/HW classification.
 static inline bool vehicleProfileR79Hw3Supported(uint8_t id, uint8_t topology) {
+  // The R79 transport rides the CAN B chassis bus.
   return vehicleProfileTopologyValid(id, topology) &&
-         (id == VEHICLE_MODEL_Y_LEGACY || id == VEHICLE_MODEL_3_LEGACY);
+         (id == VEHICLE_MODEL_Y_LEGACY || id == VEHICLE_MODEL_3_LEGACY) &&
+         vehicleProfileChassisLikeOnCanB(id, topology);
 }
 
 static inline bool vehicleProfileLegacyTsl9RouteSelectable(
@@ -208,7 +309,10 @@ static inline bool vehicleProfileAdvancedEapSupported(uint8_t id, uint8_t topolo
 static inline bool vehicleProfileEuUnlockSupported(uint8_t id, uint8_t topology) {
   // Current Universal v3.2 hotfix EU Unlock/Summon-R79 path is available on the
   // supported YL Party+VH layout and on both Standard 3/Y Chassis layouts.
-  return vehicleProfileTopologyValid(id, topology);
+  // All of them ride the CAN B chassis transport, so CAN B must carry a
+  // Chassis-like bus: a Party-only board does not have one.
+  return vehicleProfileTopologyValid(id, topology) &&
+         vehicleProfileChassisLikeOnCanB(id, topology);
 }
 
 // LAB 0x3FD mux1 bit43 DMS/NAG experiment rides the same CAN-B 0x3FD/R79
@@ -288,16 +392,21 @@ static inline bool vehicleProfilePreheatSupported(uint8_t id, uint8_t topology) 
 // Universal dual-CAN topology. Model YL keeps its fixed validated route; every
 // other Model 3/Y profile can select physical CAN A or CAN B in LAB, default B.
 static inline bool vehicleProfileUlcNoConfirmSupported(uint8_t id, uint8_t topology) {
-  return ulcNoConfirmSupportedPure(vehicleProfileTopologyValid(id, topology));
+  // 0x3F8 UI_ulcStalkConfirm override rides the CAN B chassis transport.
+  return ulcNoConfirmSupportedPure(vehicleProfileTopologyValid(id, topology)) &&
+         vehicleProfileChassisLikeOnCanB(id, topology);
 }
 
 
 // On Standard Party+Chassis, NAG injection is on CAN A but the AP gate is
 // supplied by Chassis CAN B (0x399/921). A CAN B recovery therefore must
 // invalidate the latched NAG AP authorization before TX can resume.
+// On a single-bus Party topology both the injection and the AP gate live on
+// CAN B, so the same invalidation applies there.
 static inline bool vehicleProfileNagGateDependsOnCanB(uint8_t id, uint8_t topology) {
   return vehicleProfileNagSupported(id, topology) &&
-         vehicleProfileCanBIsChassis(id, topology);
+         (vehicleProfileCanBIsChassis(id, topology) ||
+          vehicleProfileCanBIsParty(id, topology));
 }
 
 static inline bool vehicleProfileTlsscRestoreSupported(uint8_t id) {
@@ -340,18 +449,28 @@ static inline const char *vehicleProfileTopologyName(uint8_t topology) {
     case VEHICLE_TOPOLOGY_YL_PARTY_VH: return "PARTY + VH";
     case VEHICLE_TOPOLOGY_STANDARD_BODY_CHASSIS: return "BODY + CHASSIS";
     case VEHICLE_TOPOLOGY_STANDARD_PARTY_CHASSIS: return "PARTY + CHASSIS";
+    case VEHICLE_TOPOLOGY_PARTY_ONLY: return "PARTY ONLY";
     default: return "DISABLED";
   }
 }
 
 static inline const char *vehicleProfileCanAName(uint8_t id, uint8_t topology) {
   if (!vehicleProfileTopologyValid(id, topology)) return "DISABLED";
-  return vehicleProfileCanAIsParty(id, topology) ? "PARTY" : "BODY";
+  switch (vehicleProfileCanARole(id, topology)) {
+    case VEHICLE_ROLE_PARTY: return "PARTY";
+    case VEHICLE_ROLE_BODY: return "BODY";
+    default: return "ABSENT";
+  }
 }
 
 static inline const char *vehicleProfileCanBName(uint8_t id, uint8_t topology) {
   if (!vehicleProfileTopologyValid(id, topology)) return "DISABLED";
-  return topology == VEHICLE_TOPOLOGY_YL_PARTY_VH ? "VH" : "CHASSIS";
+  switch (vehicleProfileCanBRole(id, topology)) {
+    case VEHICLE_ROLE_PARTY: return "PARTY";
+    case VEHICLE_ROLE_CHASSIS: return "CHASSIS";
+    case VEHICLE_ROLE_VH: return "VH";
+    default: return "ABSENT";
+  }
 }
 
 static inline const char *turnSignalVariantName(uint8_t turn) {
@@ -392,6 +511,9 @@ static volatile uint8_t activeTurnSignalVariant = TURN_SIGNAL_UNSET;
 //
 // 默认开启：本固件包就是「单 CAN 专用包」。改接线到 Party 之后，
 // 在面板上关掉这个开关即可恢复 CAN A。
+//
+// 在 ESP32-S3-RS485-CAN 上这块板根本没有 MCP2515，canAAbsent 恒为真
+// （见下方 activeCanAPresent），面板上的这个开关在该板型上不可用。
 static volatile bool canAAbsent = true;
 static volatile bool vehicleProfileSetupMode = true;
 static volatile bool vehicleProfileMigrationNotice = false;
@@ -417,14 +539,47 @@ static inline bool activeCanAAbsent() {
   return canAAbsent;
 }
 
+// CAN A 是否真的可用：本板必须有 MCP2515，而且它没有处于「未接线」状态。
+// ESP32-S3-RS485-CAN 没有 MCP2515，CAN A 永远不可用 —— 这不是故障，而是
+// 该板型的正常形态（它只有一个 TWAI）。
+static inline bool activeCanAPresent() {
+  return MCP2515_PRESENT && !activeCanAAbsent();
+}
+
+// 某个逻辑总线当前是否可达：承载它的槽位必须真实存在于本板。
+static inline bool activeRoleReachable(VehicleBusRole role) {
+  switch (role) {
+    case VEHICLE_ROLE_PARTY:
+      if (vehicleProfileCanAIsParty(activeVehicleProfile, activeVehicleTopology))
+        return activeCanAPresent();
+      if (vehicleProfileCanBIsParty(activeVehicleProfile, activeVehicleTopology))
+        return true;   // TWAI 存在于所有受支持的板型
+      return false;
+    case VEHICLE_ROLE_BODY:
+      return vehicleProfileCanAIsBody(activeVehicleProfile, activeVehicleTopology) &&
+             activeCanAPresent();
+    case VEHICLE_ROLE_CHASSIS:
+    case VEHICLE_ROLE_VH:
+      return vehicleProfileCanBRole(activeVehicleProfile, activeVehicleTopology) == role;
+    default:
+      return false;
+  }
+}
+
 static inline bool activeCanAIsParty() {
-  return !activeCanAAbsent() &&
+  return activeCanAPresent() &&
          vehicleProfileCanAIsParty(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeCanAIsBody() {
-  return !activeCanAAbsent() &&
+  return activeCanAPresent() &&
          vehicleProfileCanAIsBody(activeVehicleProfile, activeVehicleTopology);
+}
+
+// Party on the TWAI slot: the single-bus Party topology puts the Party wire
+// on CAN B because CAN A does not exist on that board.
+static inline bool activeCanBIsParty() {
+  return vehicleProfileCanBIsParty(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeCanBIsChassis() {
@@ -443,14 +598,15 @@ static inline bool activeProfileTsl9InputOnBodyCanA() {
 
 
 static inline bool activeProfileNagSupported() {
-  return !activeCanAAbsent() &&
-         vehicleProfileNagSupported(activeVehicleProfile, activeVehicleTopology);
+  // Torque NAG rides Party (either slot); TSL9 rides the Legacy Body CAN A
+  // gesture route on the 3/Y layouts.
+  if (activeRoleReachable(VEHICLE_ROLE_PARTY)) return true;
+  return activeCanAPresent() &&
+         vehicleProfileNagTsl9Supported(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileNagTorqueSupported() {
-  return !activeCanAAbsent() &&
-         vehicleProfileNagTorqueSupported(
-             activeVehicleProfile, activeVehicleTopology);
+  return activeRoleReachable(VEHICLE_ROLE_PARTY);
 }
 
 static inline bool activeProfileIsaSuppressionSupported() {
@@ -459,43 +615,44 @@ static inline bool activeProfileIsaSuppressionSupported() {
 }
 
 static inline bool activeProfileNagTsl9Supported() {
-  return !activeCanAAbsent() &&
+  return activeCanAPresent() &&
          vehicleProfileNagTsl9Supported(
              activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileNagTsl9OnBody39B() {
-  return !activeCanAAbsent() &&
+  return activeCanAPresent() &&
          vehicleProfileNagTsl9OnBody39B(
              activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileAdvancedEapSupported() {
-  return !activeCanAAbsent() &&
+  return activeCanAPresent() &&
          vehicleProfileAdvancedEapSupported(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileBodyControlsSupported() {
-  return !activeCanAAbsent() &&
+  return activeCanAPresent() &&
          vehicleProfileBodyControlsSupported(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfilePedalMapSupported() {
-  return !activeCanAAbsent() &&
+  return activeCanAPresent() &&
          vehicleProfilePedalMapSupported(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfilePreheatSupported() {
   // 标准 3/Y 的 Vehicle/Body 总线在 CAN A：CAN A 缺席时预热不可用。
   // Model Y L 的 Vehicle/Body 在 CAN B（VH），不受 CAN A 缺席影响。
-  if (activeCanAAbsent() &&
-      vehicleProfileVehicleBusOnCanA(activeVehicleProfile, activeVehicleTopology))
-    return false;
-  return vehicleProfilePreheatSupported(activeVehicleProfile, activeVehicleTopology);
+  if (vehicleProfileVehicleBusOnCanA(activeVehicleProfile, activeVehicleTopology))
+    return activeCanAPresent();
+  if (vehicleProfileVehicleBusOnCanB(activeVehicleProfile, activeVehicleTopology))
+    return true;
+  return false;
 }
 
 static inline bool activeProfileVehicleBusOnCanA() {
-  return !activeCanAAbsent() &&
+  return activeCanAPresent() &&
          vehicleProfileVehicleBusOnCanA(activeVehicleProfile, activeVehicleTopology);
 }
 
@@ -505,10 +662,11 @@ static inline bool activeProfileVehicleBusOnCanB() {
 
 static inline bool activeProfileApDriveProfileSupported() {
   // AP Drive Profile 走 0x334：标准 3/Y 在 CAN A，Model Y L 在 CAN B。
-  if (activeCanAAbsent() &&
-      vehicleProfileVehicleBusOnCanA(activeVehicleProfile, activeVehicleTopology))
-    return false;
-  return vehicleProfileApDriveProfileSupported(activeVehicleProfile, activeVehicleTopology);
+  if (vehicleProfileVehicleBusOnCanA(activeVehicleProfile, activeVehicleTopology))
+    return activeCanAPresent();
+  if (vehicleProfileVehicleBusOnCanB(activeVehicleProfile, activeVehicleTopology))
+    return true;
+  return false;
 }
 
 static inline bool activeProfileUlcNoConfirmSupported() {
@@ -516,8 +674,11 @@ static inline bool activeProfileUlcNoConfirmSupported() {
 }
 
 static inline bool activeProfileNagGateDependsOnCanB() {
-  return !activeCanAAbsent() &&
-         vehicleProfileNagGateDependsOnCanB(activeVehicleProfile, activeVehicleTopology);
+  // On the dual-CAN board the NAG AP gate only matters when CAN A exists (the
+  // NAG injection rides CAN A). On a Party-only board the injection and the
+  // AP gate share CAN B, so a CAN B recovery must invalidate it there too.
+  if (MCP2515_PRESENT && activeCanAAbsent()) return false;
+  return vehicleProfileNagGateDependsOnCanB(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileR79Hw3Supported() {
@@ -533,11 +694,17 @@ static inline bool activeProfileDmsNagSupported() {
 }
 
 static inline bool activeProfileTlsscRestoreSupported() {
-  return vehicleProfileTlsscRestoreSupported(activeVehicleProfile);
+  // TLSSC restore injects on the chassis bus: CAN B has to carry it. A
+  // Party-only board has no chassis bus, so the feature stays off there.
+  return vehicleProfileTlsscRestoreSupported(activeVehicleProfile) &&
+         vehicleProfileChassisLikeOnCanB(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline bool activeProfileBannedCarSupported() {
-  return vehicleProfileBannedCarSupported(activeVehicleProfile);
+  // Banned Car replays the cached 0x331 on the chassis bus.
+  return !vehicleProfileUsesYlTopology(activeVehicleProfile) &&
+         vehicleProfileBannedCarSupported(activeVehicleProfile) &&
+         vehicleProfileChassisLikeOnCanB(activeVehicleProfile, activeVehicleTopology);
 }
 
 static inline const char *activeProfileCanAName() {
@@ -574,8 +741,10 @@ static bool vehicleProfileLoadFromNvs() {
 
   // v3.0 compatibility: previously configured profiles have no topology key.
   // Resolve those to the exact topology v3.0 used before this feature.
+  // On a board without the MCP2515 the only runnable topology is the
+  // single-bus Party one, so the board decides the fallback.
   const uint8_t topology = topologyStored == VEHICLE_TOPOLOGY_NONE
-                         ? (uint8_t)vehicleProfileDefaultTopology(id)
+                         ? (uint8_t)vehicleProfileDefaultTopologyForBoard(id)
                          : topologyStored;
   if (!vehicleProfileTopologyValid(id, topology)) return false;
 

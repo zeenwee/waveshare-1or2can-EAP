@@ -142,6 +142,7 @@ static void nagHumanRuntimeApTransition(bool apActive, bool wasApActive);
 static void nagUpdateApState(const uint8_t* data, uint8_t dlc);
 static void nagUpdateSteering(const uint8_t* data, uint8_t dlc);
 static void nagProcessMcpFrame(const struct can_frame& rxf);
+static void nagProcessTwaiFrame(const twai_message_t& f);
 static inline uint8_t readMuxID(const uint8_t *data);
 
 enum T2CanBusId : uint8_t {

@@ -4173,6 +4173,12 @@ static String vehicleProfileStatusJson() {
   jw.string("canB", activeProfileCanBName());
   jw.u32("turn", activeTurnSignalVariant);
   jw.string("turnName", turnSignalVariantName(activeTurnSignalVariant));
+  // Board capability: a board without the MCP2515 (Waveshare ESP32-S3-RS485-CAN)
+  // owns a single TWAI controller and can only run the single-bus Party
+  // topology. The panel uses this to offer exactly that layout and to hide the
+  // single-CAN toggle, which is meaningless there.
+  jw.boolean("partyOnlyBoard", (BOARD_CAN_CONTROLLERS & CAN_CTRL_MCP) == 0u);
+  jw.boolean("singleCanToggleAvailable", MCP2515_PRESENT);
   writeProfileCapabilityJson(jw);
   jw.boolean("tlsscRestoreSupported", activeProfileTlsscRestoreSupported());
   jw.boolean("bannedSupported", activeProfileBannedCarSupported());
@@ -4619,6 +4625,14 @@ static void httpFeatureCanAAbsent() {
     server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid enabled\"}");
     return;
   }
+#if !MCP2515_PRESENT
+  // 没有 MCP2515 的板型：CAN A 永远缺席，开关不可用。
+  if (!absent) {
+    server.send(409, "application/json",
+                "{\"ok\":false,\"error\":\"This board has no CAN A controller\"}");
+    return;
+  }
+#endif
   if (!canAAbsentApply(absent)) {
     server.send(500, "application/json", "{\"ok\":false,\"error\":\"Settings could not be saved\"}");
     return;
