@@ -155,9 +155,12 @@ X179 的三对总线分工是固定的，而 CAN 通道只有两个：
 刷机前先核对哈希：
 
 ```powershell
-cd firmware\dual-board
-Get-FileHash -Algorithm SHA256 .\firmware\*.bin    # 与 SHA256SUMS.txt / manifest.json 对照
+cd firmware\dual-board\firmware
+certutil -hashfile T2CAN-v3.30.3-ws2ch.12-ws2ch-zh.FULLFLASH.merged.bin SHA256
+# 或在包根目录：cd firmware\dual-board; Get-Content SHA256SUMS.txt
 ```
+
+> 校验清单里的路径是**相对包根**的（例如 `firmware/xxx.bin`），在包根目录执行校验即可。
 
 > 同版本号的 Release 资产在姊妹仓库
 > [`zeenwee/waveshare-2plus1can-EAP`](https://github.com/zeenwee/waveshare-2plus1can-EAP/releases/tag/v3.30.3-ws2ch.12)（**pre-release**，未实车验证）。

@@ -163,9 +163,13 @@ The firmware lives **in this repository** — no hunting through release pages:
 Verify the hashes before flashing:
 
 ```powershell
-cd firmware\dual-board
-Get-FileHash -Algorithm SHA256 .\firmware\*.bin    # compare with SHA256SUMS.txt / manifest.json
+cd firmware\dual-board\firmware
+certutil -hashfile T2CAN-v3.30.3-ws2ch.12-ws2ch-zh.FULLFLASH.merged.bin SHA256
+# or run the check from the package root: cd firmware\dual-board; Get-Content SHA256SUMS.txt
 ```
+
+> Paths in the checksum lists are **relative to the package root** (e.g. `firmware/xxx.bin`), so run
+> the verification from there.
 
 > The release assets for the same version live in the sibling repository
 > [`zeenwee/waveshare-2plus1can-EAP`](https://github.com/zeenwee/waveshare-2plus1can-EAP/releases/tag/v3.30.3-ws2ch.12)
