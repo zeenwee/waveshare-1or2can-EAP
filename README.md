@@ -46,7 +46,8 @@
 
 ![运行界面](docs/images/preview-dual-dashboard.png)
 
-**板 2 的功能面板** —— 只有扭矩 NAG 可用，Advanced EAP / EU Unlock 全部不可用：
+**板 2 的功能面板** —— 车型卡片上只有 `✓ NAG`，`ADV EAP` 与 `EU UNLOCK` 被划掉：
+板 2 上这两项跑不了（没有 Body CAN，也没有 Chassis CAN）：
 
 ![板 2 功能面板](docs/images/preview-dual-settings.png)
 

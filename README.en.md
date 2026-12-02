@@ -52,7 +52,8 @@ The same board in Chinese:
 
 ![Running console](docs/images/preview-dual-dashboard.png)
 
-**Board 2's feature list** — only torque NAG is available; Advanced EAP and EU Unlock are not:
+**Board 2's feature list** — the vehicle card shows only `✓ NAG`; `ADV EAP` and `EU UNLOCK` are struck
+through, because board 2 can run neither (no Body CAN, no Chassis CAN):
 
 ![Board 2 feature list](docs/images/preview-dual-settings.png)
 
